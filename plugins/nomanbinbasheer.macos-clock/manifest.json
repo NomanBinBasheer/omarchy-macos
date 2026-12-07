@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "nomanbinbasheer.macos-clock",
+  "name": "macOS Clock",
+  "version": "1.0.0",
+  "author": "nomanbinbasheer",
+  "description": "macOS-style far-right date and time with a Liquid Glass calendar popup",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "macOS Clock",
+    "description": "macOS-style date and time label with a Liquid Glass calendar popup",
+    "category": "Clock",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

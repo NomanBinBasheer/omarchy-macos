@@ -1,0 +1,16 @@
+{
+  "finder": "Finder",
+  "file": "File",
+  "window": "Window",
+  "newTerminal": "New Terminal",
+  "newBrowser": "New Browser Window",
+  "openFiles": "Open Finder",
+  "screenshot": "Take Screenshot",
+  "clipboard": "Clipboard History",
+  "toggleFloat": "Toggle Floating",
+  "fullscreen": "Enter / Exit Fullscreen",
+  "centerWindow": "Center Window",
+  "cycleLayout": "Cycle Space Layout",
+  "closeWindow": "Close Window",
+  "quitApp": "Quit %1"
+}

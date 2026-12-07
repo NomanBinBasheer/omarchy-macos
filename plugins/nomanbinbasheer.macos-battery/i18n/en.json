@@ -1,0 +1,14 @@
+{
+  "title": "Battery",
+  "sourceBattery": "Power Source: Battery",
+  "sourceAdapter": "Power Source: Power Adapter",
+  "charging": "Charging",
+  "fullyCharged": "Fully Charged",
+  "energyMode": "Energy Mode",
+  "lowPower": "Low Power",
+  "balanced": "Automatic",
+  "highPower": "High Power",
+  "tooltip": "Click for battery & power mode · Right-click to toggle %",
+  "remaining": "%1 remaining",
+  "untilFull": "%1 until full"
+}

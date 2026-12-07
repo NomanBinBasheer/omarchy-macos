@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "nomanbinbasheer.macos-battery",
+  "name": "macOS Battery",
+  "version": "1.0.0",
+  "author": "nomanbinbasheer",
+  "description": "macOS horizontal battery capsule with live fill, percentage, and Liquid Glass power mode popup",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "macOS Battery",
+    "description": "macOS-style battery capsule with Liquid Glass power mode selector",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

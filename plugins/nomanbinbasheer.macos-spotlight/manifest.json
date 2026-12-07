@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "nomanbinbasheer.macos-spotlight",
+  "name": "macOS Spotlight",
+  "version": "1.0.0",
+  "author": "nomanbinbasheer",
+  "description": "macOS Spotlight search icon that opens the Omarchy launcher",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "macOS Spotlight",
+    "description": "macOS Spotlight search button for launching apps and commands",
+    "category": "Launcher",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

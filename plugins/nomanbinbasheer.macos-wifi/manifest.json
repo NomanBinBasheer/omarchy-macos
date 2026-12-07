@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "nomanbinbasheer.macos-wifi",
+  "name": "macOS Wi-Fi",
+  "version": "1.0.0",
+  "author": "nomanbinbasheer",
+  "description": "macOS Liquid Glass Wi-Fi menu bar indicator with live network picker and password prompt",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "macOS Wi-Fi",
+    "description": "macOS Wi-Fi indicator with frosted Liquid Glass network selector",
+    "category": "Network",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

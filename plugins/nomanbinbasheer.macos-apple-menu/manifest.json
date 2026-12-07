@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "nomanbinbasheer.macos-apple-menu",
+  "name": "macOS Apple Menu",
+  "version": "1.0.0",
+  "author": "nomanbinbasheer",
+  "description": "macOS Apple logo button with a Liquid Glass system dropdown menu",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "macOS Apple Menu",
+    "description": "macOS Apple system menu with About, Settings, Force Quit, Sleep, Restart, Shut Down, and Lock Screen",
+    "category": "Menu",
+    "allowMultiple": false,
+    "defaultSection": "left"
+  }
+}

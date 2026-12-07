@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "nomanbinbasheer.macos-control-center",
+  "name": "macOS Control Center",
+  "version": "1.0.0",
+  "author": "nomanbinbasheer",
+  "description": "macOS Liquid Glass Control Center with Wi-Fi, Bluetooth, Night Shift, Focus, Display, Sound, and Now Playing",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "macOS Control Center",
+    "description": "macOS Liquid Glass Control Center popup for connectivity, focus, brightness, volume, and media",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

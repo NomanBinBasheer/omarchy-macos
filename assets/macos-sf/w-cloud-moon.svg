@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <defs>
+    <linearGradient id="mg2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#B0C2FF"/>
+    </linearGradient>
+    <linearGradient id="cg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#D8E2F0"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(17, 2) scale(0.46)" fill="url(#mg2)"><path fill="url(#mg2)" d="M41.149 36.156c-12.68 0-20.79-7.945-20.79-20.648c0-2.625.633-6.375 1.454-8.32c.234-.54.257-.868.257-1.102c0-.633-.468-1.336-1.359-1.336c-.281 0-.82.07-1.336.258C10.703 8.477 4.891 17.805 4.891 27.625c0 13.781 10.5 23.625 24.234 23.625c10.078 0 18.844-6.117 21.75-13.758a4.5 4.5 0 0 0 .234-1.312c0-.867-.703-1.453-1.36-1.453c-.304 0-.562.07-1.007.21c-1.804.586-4.71 1.22-7.593 1.22"/></g>
+  <g transform="translate(0, 8) scale(0.90)">
+    <path d="M15 36H34.5C39.2 36 43 32.3 43 27.7C43 23.4 39.7 19.9 35.4 19.5C34 13.8 28.9 9.6 22.8 9.6C15.8 9.6 10.1 15.1 9.9 22.1C6.5 23.1 4 26.2 4 29.9C4 33.3 6.8 36 10.3 36H15Z" fill="url(#cg)"/>
+  </g>
+</svg>

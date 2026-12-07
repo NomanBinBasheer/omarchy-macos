@@ -1,0 +1,14 @@
+{
+  "wifi": "Wi-Fi",
+  "tooltip": "Wi-Fi · Right-click for Network Settings",
+  "connected": "Connected",
+  "connecting": "Connecting…",
+  "disconnect": "Disconnect",
+  "otherNetworks": "Other Networks",
+  "passwordPlaceholder": "Enter password…",
+  "join": "Join",
+  "cancel": "Cancel",
+  "wifiSettings": "Wi-Fi Settings…",
+  "noNetworks": "No networks found",
+  "wifiOff": "Wi-Fi is turned off"
+}

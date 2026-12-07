@@ -1,0 +1,12 @@
+{
+  "tooltip": "System Menu · Right-click for Omarchy Menu",
+  "about": "About This Mac",
+  "settings": "System Settings…",
+  "appearance": "Appearance & Themes…",
+  "appStore": "App Store…",
+  "forceQuit": "Force Quit Active App",
+  "sleep": "Sleep",
+  "restart": "Restart…",
+  "shutdown": "Shut Down…",
+  "lockScreen": "Lock Screen"
+}

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "nomanbinbasheer.macos-workspaces",
+  "name": "macOS Spaces",
+  "version": "1.0.0",
+  "author": "nomanbinbasheer",
+  "description": "Minimal macOS Mission Control-inspired workspace pills for Hyprland",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "macOS Spaces",
+    "description": "Clean glass pill workspace switcher for Hyprland monitors",
+    "category": "Workspaces",
+    "allowMultiple": false,
+    "defaultSection": "left"
+  }
+}

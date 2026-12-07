@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "nomanbinbasheer.macos-active-app",
+  "name": "macOS Active App",
+  "version": "1.0.0",
+  "author": "nomanbinbasheer",
+  "description": "macOS bold active application title with working File and Window dropdown menus",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "macOS Active App",
+    "description": "Displays the focused application name in bold with macOS-style File and Window menus",
+    "category": "Window",
+    "allowMultiple": false,
+    "defaultSection": "left"
+  }
+}

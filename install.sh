@@ -1,0 +1,348 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+
+OMARCHY_CFG="$XDG_CONFIG_HOME/omarchy"
+HYPR_CFG="$XDG_CONFIG_HOME/hypr"
+PLUGINS_DST="$OMARCHY_CFG/plugins"
+ASSETS_DST="$OMARCHY_CFG/assets/macos-sf"
+ICONS_DST="$XDG_DATA_HOME/icons"
+
+SKIP_ICONS=0
+USE_AGENTS=1
+PLUGINS_ONLY=0
+NO_RESTART=0
+
+usage() {
+  cat <<'EOF'
+Usage: ./install.sh [options]
+
+Installs the macOS 26 Tahoe Liquid Glass setup for Omarchy 4.6+.
+Automatically backs up your existing Omarchy & Hyprland configs first.
+
+Options:
+  --skip-icons     Skip installing the MacTahoe icon theme (~/.local/share/icons/MacTahoe)
+  --no-agents      Keep stock omarchy.agents instead of the macOS Liquid Glass Agents panel
+  --plugins-only   Only update plugins and SF Symbol SVGs (leave shell.json/shell.toml/hyprland.lua untouched)
+  --no-restart     Do not reload Hyprland or restart omarchy-shell after installing
+  -h, --help       Show this help message
+EOF
+}
+
+for arg in "$@"; do
+  case "$arg" in
+    --skip-icons)   SKIP_ICONS=1 ;;
+    --no-agents)    USE_AGENTS=0 ;;
+    --plugins-only) PLUGINS_ONLY=1 ;;
+    --no-restart)   NO_RESTART=1 ;;
+    -h|--help)      usage; exit 0 ;;
+    *)
+      echo "Unknown option: $arg" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+done
+
+log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+ok()   { printf '\033[1;32m  ✓\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m  !\033[0m %s\n' "$*"; }
+
+# 1. Basic environment checks
+if ! command -v omarchy >/dev/null 2>&1; then
+  echo "Error: 'omarchy' command not found. This repo targets Omarchy 4.6+." >&2
+  exit 1
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "Error: 'python3' is required to merge shell.json safely." >&2
+  exit 1
+fi
+
+STAMP="$(date '+%Y%m%d-%H%M%S')"
+BACKUP_DIR="$OMARCHY_CFG/backups/pre-omarchy-macos-$STAMP"
+
+if [[ "$PLUGINS_ONLY" -eq 0 ]]; then
+  log "Backing up existing configs to $BACKUP_DIR"
+  mkdir -p "$BACKUP_DIR"
+  [[ -f "$OMARCHY_CFG/shell.json" ]] && cp -a "$OMARCHY_CFG/shell.json" "$BACKUP_DIR/shell.json"
+  [[ -f "$OMARCHY_CFG/shell.toml" ]] && cp -a "$OMARCHY_CFG/shell.toml" "$BACKUP_DIR/shell.toml"
+  [[ -f "$HYPR_CFG/hyprland.lua" ]] && cp -a "$HYPR_CFG/hyprland.lua" "$BACKUP_DIR/hyprland.lua"
+  ok "Backup saved"
+fi
+
+# 2. Install SF Symbols SVG library
+log "Installing Apple SF Symbols vector SVGs -> $ASSETS_DST"
+mkdir -p "$ASSETS_DST"
+if command -v rsync >/dev/null 2>&1; then
+  rsync -a --delete "$REPO_DIR/assets/macos-sf/" "$ASSETS_DST/"
+else
+  rm -rf "$ASSETS_DST"
+  mkdir -p "$ASSETS_DST"
+  cp -a "$REPO_DIR/assets/macos-sf/." "$ASSETS_DST/"
+fi
+ok "Installed $(ls -1 "$ASSETS_DST" | wc -l) SF Symbol SVGs"
+
+# 3. Install plugins
+log "Installing Omarchy macOS plugins -> $PLUGINS_DST"
+mkdir -p "$PLUGINS_DST"
+INSTALLED_PLUGINS=()
+for plugin_dir in "$REPO_DIR/plugins"/*; do
+  [[ -d "$plugin_dir" ]] || continue
+  name="$(basename "$plugin_dir")"
+  if [[ "$USE_AGENTS" -eq 0 && "$name" == "nomanbinbasheer.agents" ]]; then
+    warn "Skipping $name (--no-agents)"
+    continue
+  fi
+  if command -v rsync >/dev/null 2>&1; then
+    rsync -a --delete --exclude='__pycache__' --exclude='*.pyc' "$plugin_dir/" "$PLUGINS_DST/$name/"
+  else
+    rm -rf "$PLUGINS_DST/$name"
+    cp -a "$plugin_dir" "$PLUGINS_DST/$name"
+  fi
+  INSTALLED_PLUGINS+=("$name")
+done
+ok "Installed ${#INSTALLED_PLUGINS[@]} plugins"
+
+# 4. Validate plugins
+log "Validating installed plugins"
+for name in "${INSTALLED_PLUGINS[@]}"; do
+  omarchy plugin validate "$PLUGINS_DST/$name" >/dev/null
+done
+ok "All ${#INSTALLED_PLUGINS[@]} plugins passed validation"
+
+if [[ "$PLUGINS_ONLY" -eq 1 ]]; then
+  if [[ "$NO_RESTART" -eq 0 ]]; then
+    log "Restarting omarchy-shell"
+    omarchy restart shell
+  fi
+  ok "Done (--plugins-only)"
+  exit 0
+fi
+
+# 5. Install MacTahoe icon theme (full-color macOS squircle icons for Dock & Apps Launcher)
+if [[ "$SKIP_ICONS" -eq 0 ]]; then
+  if [[ -d "$ICONS_DST/MacTahoe" ]]; then
+    ok "MacTahoe icon theme already installed at $ICONS_DST/MacTahoe"
+  else
+    log "Installing MacTahoe icon theme into $ICONS_DST"
+    mkdir -p "$ICONS_DST"
+    TMP_ICONS="$(mktemp -d)"
+    trap 'rm -rf "$TMP_ICONS"' EXIT
+    if git clone --depth 1 https://github.com/vinceliuice/MacTahoe-icon-theme.git "$TMP_ICONS/MacTahoe-icon-theme"; then
+      (cd "$TMP_ICONS/MacTahoe-icon-theme" && ./install.sh -d "$ICONS_DST")
+      ok "MacTahoe icon theme installed"
+    else
+      warn "Could not clone MacTahoe-icon-theme (check internet). You can re-run ./install.sh later."
+    fi
+  fi
+else
+  warn "Skipping MacTahoe icon theme (--skip-icons)"
+fi
+
+# 6. Merge shell.json (preserves existing tray items, custom widgets, and idle settings)
+log "Updating $OMARCHY_CFG/shell.json"
+python3 - "$OMARCHY_CFG/shell.json" "$USE_AGENTS" <<'PYEOF'
+import json
+import os
+import sys
+
+shell_json_path = sys.argv[1]
+use_agents = sys.argv[2] == "1"
+
+default_candidates = [
+    shell_json_path,
+    os.path.join(os.environ.get("OMARCHY_PATH", "/usr/share/omarchy"), "config/omarchy/shell.json"),
+]
+
+data = None
+for cand in default_candidates:
+    if os.path.isfile(cand):
+        with open(cand, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        break
+
+if data is None:
+    data = {"version": 1}
+
+bar = data.setdefault("bar", {})
+bar["position"] = "top"
+bar["background"] = "glassy"
+
+layout = bar.setdefault("layout", {})
+layout["left"] = [
+    {"id": "nomanbinbasheer.macos-apple-menu"},
+    {"id": "nomanbinbasheer.macos-active-app"},
+    {"id": "nomanbinbasheer.macos-workspaces"},
+]
+layout["centerBegin"] = [{"id": "omarchy.indicators"}]
+layout["center"] = []
+layout["centerEnd"] = []
+
+# Replace stock right-side status widgets with macOS equivalents while preserving any extra user widgets
+replaced_right_ids = {
+    "omarchy.tray",
+    "omarchy.system-update",
+    "omarchy.network",
+    "omarchy.bluetooth",
+    "omarchy.audio",
+    "omarchy.monitor",
+    "omarchy.battery",
+    "omarchy.clock",
+    "omarchy.control-center",
+    "omarchy.agents",
+    "nomanbinbasheer.agents",
+    "nomanbinbasheer.macos-wifi",
+    "nomanbinbasheer.macos-battery",
+    "nomanbinbasheer.macos-spotlight",
+    "nomanbinbasheer.macos-control-center",
+    "nomanbinbasheer.macos-clock",
+}
+
+existing_right = layout.get("right", [])
+extra_right = [item for item in existing_right if isinstance(item, dict) and item.get("id") not in replaced_right_ids]
+
+agents_id = "nomanbinbasheer.agents" if use_agents else "omarchy.agents"
+
+layout["right"] = [
+    {"id": "omarchy.tray"},
+    {"id": "omarchy.system-update"},
+    *extra_right,
+    {"id": agents_id},
+    {"id": "nomanbinbasheer.macos-wifi"},
+    {"id": "nomanbinbasheer.macos-battery"},
+    {"id": "nomanbinbasheer.macos-spotlight"},
+    {"id": "nomanbinbasheer.macos-control-center"},
+    {"id": "nomanbinbasheer.macos-clock"},
+]
+
+# Remove duplicated status icons from the collapsible tray drawer while keeping everything else
+dup_tray_ids = {"omarchy.network", "omarchy.bluetooth", "omarchy.audio", "omarchy.monitor"}
+existing_tray = layout.get("tray", [])
+layout["tray"] = [item for item in existing_tray if not (isinstance(item, dict) and item.get("id") in dup_tray_ids)]
+
+# Enable macOS Dock & disable stock omarchy.dock
+dock = data.setdefault("dock", {})
+dock["background"] = "glassy"
+dock.setdefault("visibility", "hidden")
+
+plugins = data.setdefault("plugins", [])
+if not any(isinstance(p, dict) and p.get("id") == "nomanbinbasheer.dock" for p in plugins):
+    plugins.append({"id": "nomanbinbasheer.dock"})
+
+disabled = data.setdefault("disabledPlugins", [])
+if "omarchy.dock" not in disabled:
+    disabled.append("omarchy.dock")
+if "nomanbinbasheer.dock" in disabled:
+    disabled.remove("nomanbinbasheer.dock")
+
+restores = data.setdefault("cloneSourceRestores", [])
+if "nomanbinbasheer.dock" not in restores:
+    restores.append("nomanbinbasheer.dock")
+
+os.makedirs(os.path.dirname(shell_json_path), exist_ok=True)
+with open(shell_json_path, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2, sort_keys=True)
+    f.write("\n")
+PYEOF
+ok "Updated shell.json (kept your existing tray and custom widgets)"
+
+# 7. Update shell.toml (set macOS 28px bar height, preserving other settings)
+log "Updating $OMARCHY_CFG/shell.toml"
+python3 - "$OMARCHY_CFG/shell.toml" <<'PYEOF'
+import os
+import re
+import sys
+
+toml_path = sys.argv[1]
+content = ""
+if os.path.isfile(toml_path):
+    with open(toml_path, "r", encoding="utf-8") as f:
+        content = f.read()
+
+if re.search(r"^\[bar\]\s*$", content, flags=re.MULTILINE):
+    def replace_bar_section(match):
+        section = match.group(0)
+        if re.search(r"^\s*size-horizontal\s*=", section, flags=re.MULTILINE):
+            return re.sub(r"^(\s*size-horizontal\s*=).*$", r"\1 28", section, flags=re.MULTILINE)
+        return section.rstrip() + "\nsize-horizontal = 28\n"
+
+    content = re.sub(r"^\[bar\][^\[]*", replace_bar_section, content, count=1, flags=re.MULTILINE)
+else:
+    if content and not content.endswith("\n"):
+        content += "\n"
+    if content:
+        content += "\n"
+    content += "[bar]\nsize-horizontal = 28\n"
+
+os.makedirs(os.path.dirname(toml_path), exist_ok=True)
+with open(toml_path, "w", encoding="utf-8") as f:
+    f.write(content)
+PYEOF
+ok "Updated shell.toml (bar height = 28px)"
+
+# 8. Update Hyprland Liquid Glass blur rules in ~/.config/hypr/hyprland.lua (idempotent)
+log "Updating $HYPR_CFG/hyprland.lua with Liquid Glass blur rules"
+python3 - "$HYPR_CFG/hyprland.lua" "$REPO_DIR/hypr/macos-blur.lua" <<'PYEOF'
+import os
+import re
+import sys
+
+hypr_path = sys.argv[1]
+snippet_path = sys.argv[2]
+
+with open(snippet_path, "r", encoding="utf-8") as f:
+    snippet = f.read().strip()
+
+content = ""
+if os.path.isfile(hypr_path):
+    with open(hypr_path, "r", encoding="utf-8") as f:
+        content = f.read()
+
+marker_re = re.compile(r"-- BEGIN omarchy-macos.*?-- END omarchy-macos", flags=re.DOTALL)
+legacy_re = re.compile(
+    r"-- macOS 26 Tahoe Liquid Glass frosted blur \(applied after Omarchy toggles\)\..*?namespace = \"\^omarchy-macos-popup\$\".*?\}\)\s*",
+    flags=re.DOTALL,
+)
+
+if marker_re.search(content):
+    content = marker_re.sub(snippet, content, count=1)
+elif legacy_re.search(content):
+    content = legacy_re.sub(snippet + "\n", content, count=1)
+else:
+    if content and not content.endswith("\n"):
+        content += "\n"
+    if content:
+        content += "\n"
+    content += snippet + "\n"
+
+os.makedirs(os.path.dirname(hypr_path), exist_ok=True)
+with open(hypr_path, "w", encoding="utf-8") as f:
+    f.write(content)
+PYEOF
+ok "Updated hyprland.lua"
+
+# 9. Reload Hyprland and Omarchy shell
+if [[ "$NO_RESTART" -eq 0 ]]; then
+  if command -v hyprctl >/dev/null 2>&1; then
+    log "Reloading Hyprland config"
+    hyprctl reload >/dev/null 2>&1 || warn "hyprctl reload skipped (not in an active Hyprland session)"
+    errs="$(hyprctl configerrors 2>/dev/null || true)"
+    if [[ -n "$errs" ]]; then
+      warn "Hyprland reported config errors:\n$errs"
+    else
+      ok "Hyprland config clean (0 errors)"
+    fi
+  fi
+
+  log "Restarting omarchy-shell"
+  omarchy restart shell
+  ok "omarchy-shell restarted"
+fi
+
+echo
+printf '\033[1;32mAll done!\033[0m Your Omarchy macOS 26 Tahoe Liquid Glass desktop is live.\n'
+echo "Backup saved at: $BACKUP_DIR"
+echo "To revert anytime, run: $REPO_DIR/uninstall.sh"
