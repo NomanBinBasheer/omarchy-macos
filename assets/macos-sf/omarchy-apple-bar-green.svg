@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="64" height="64" fill="none">
+  <!-- Outer Apple squircle perimeter with bottom-right labyrinth gap -->
+  <path d="M 13.9 20.6 L 17.6 20.6 Q 20.6 20.6 20.6 17.6 L 20.6 6.4 Q 20.6 3.4 17.6 3.4 L 6.4 3.4 Q 3.4 3.4 3.4 6.4 L 3.4 17.6 Q 3.4 20.6 6.4 20.6 L 11.4 20.6"
+        stroke="#30D158" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Inner rounded frame with top-right opening and return hook -->
+  <path d="M 11.4 6.8 L 8.2 6.8 Q 6.8 6.8 6.8 8.2 L 6.8 15.8 Q 6.8 17.2 8.2 17.2 L 15.8 17.2 Q 17.2 17.2 17.2 15.8 L 17.2 8.2 Q 17.2 6.8 15.8 6.8 L 15.1 6.8"
+        stroke="#30D158" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Three signature Omarchy bridges: top, left-mid, bottom -->
+  <path d="M 11.4 3.4 L 11.4 6.8 M 3.4 12.0 L 6.8 12.0 M 11.4 17.2 L 11.4 20.6"
+        stroke="#30D158" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

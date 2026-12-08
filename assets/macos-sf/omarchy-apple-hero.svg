@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="256" height="256" fill="none">
+  <defs>
+    <!-- Deep Apple dark obsidian-emerald glass squircle base -->
+    <linearGradient id="bgGrad" x1="16" y1="6" x2="112" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E352D"/>
+      <stop offset="46%" stop-color="#111E1D"/>
+      <stop offset="100%" stop-color="#0B1117"/>
+    </linearGradient>
+    <!-- Soft Apple ambient emerald-mint radial bloom -->
+    <radialGradient id="emeraldGlow" cx="50%" cy="46%" r="52%">
+      <stop offset="0%" stop-color="#4ADE80" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#22C55E" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0A1210" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Top glass specular dome highlight -->
+    <linearGradient id="topGlass" x1="64" y1="6" x2="64" y2="66" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="52%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <!-- Diagonal Apple Fresnel catchlight rim -->
+    <linearGradient id="fresnelRim" x1="8" y1="8" x2="120" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="28%" stop-color="#A7F3D0" stop-opacity="0.28"/>
+      <stop offset="52%" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="78%" stop-color="#86EFAC" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.58"/>
+    </linearGradient>
+    <!-- Sculpted luminous metallic white-to-mint-emerald stroke -->
+    <linearGradient id="mazeStroke" x1="26" y1="22" x2="104" y2="106" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F4FFF7"/>
+      <stop offset="30%" stop-color="#B7F7C4"/>
+      <stop offset="68%" stop-color="#4ADE80"/>
+      <stop offset="100%" stop-color="#22C55E"/>
+    </linearGradient>
+    <!-- Crisp upper highlight bevel on the sculpted rails -->
+    <linearGradient id="mazeBevel" x1="28" y1="24" x2="96" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.90"/>
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Continuous macOS squircle base -->
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#bgGrad)"/>
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#emeraldGlow)"/>
+  <rect x="7" y="7" width="114" height="114" rx="27" fill="url(#topGlass)"/>
+
+  <!-- Subtle outer dark edge & diagonal Fresnel glass rim -->
+  <rect x="5.5" y="5.5" width="117" height="117" rx="28.5" stroke="#000000" stroke-opacity="0.34" stroke-width="1"/>
+  <rect x="6.75" y="6.75" width="114.5" height="114.5" rx="27.25" stroke="url(#fresnelRim)" stroke-width="1.5"/>
+
+  <!-- Soft native QtSvg emerald halo behind the labyrinth -->
+  <g stroke="#4ADE80" stroke-opacity="0.16" stroke-width="13.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 71.5 98.5 L 86.5 98.5 Q 98.5 98.5 98.5 86.5 L 98.5 41.5 Q 98.5 29.5 86.5 29.5 L 41.5 29.5 Q 29.5 29.5 29.5 41.5 L 29.5 86.5 Q 29.5 98.5 41.5 98.5 L 61.5 98.5"/>
+    <path d="M 61.5 43.0 L 48.5 43.0 Q 43.0 43.0 43.0 48.5 L 43.0 79.5 Q 43.0 85.0 48.5 85.0 L 79.5 85.0 Q 85.0 85.0 85.0 79.5 L 85.0 48.5 Q 85.0 43.0 79.5 43.0 L 76.5 43.0"/>
+    <path d="M 61.5 29.5 L 61.5 43.0 M 29.5 64.0 L 43.0 64.0 M 61.5 85.0 L 61.5 98.5"/>
+  </g>
+
+  <!-- Crisp offset drop shadow -->
+  <g stroke="#031008" stroke-opacity="0.58" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round" transform="translate(0, 2.4)">
+    <path d="M 71.5 98.5 L 86.5 98.5 Q 98.5 98.5 98.5 86.5 L 98.5 41.5 Q 98.5 29.5 86.5 29.5 L 41.5 29.5 Q 29.5 29.5 29.5 41.5 L 29.5 86.5 Q 29.5 98.5 41.5 98.5 L 61.5 98.5"/>
+    <path d="M 61.5 43.0 L 48.5 43.0 Q 43.0 43.0 43.0 48.5 L 43.0 79.5 Q 43.0 85.0 48.5 85.0 L 79.5 85.0 Q 85.0 85.0 85.0 79.5 L 85.0 48.5 Q 85.0 43.0 79.5 43.0 L 76.5 43.0"/>
+    <path d="M 61.5 29.5 L 61.5 43.0 M 29.5 64.0 L 43.0 64.0 M 61.5 85.0 L 61.5 98.5"/>
+  </g>
+
+  <!-- Primary sculpted Omarchy Apple-style labyrinth -->
+  <g stroke="url(#mazeStroke)" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 71.5 98.5 L 86.5 98.5 Q 98.5 98.5 98.5 86.5 L 98.5 41.5 Q 98.5 29.5 86.5 29.5 L 41.5 29.5 Q 29.5 29.5 29.5 41.5 L 29.5 86.5 Q 29.5 98.5 41.5 98.5 L 61.5 98.5"/>
+    <path d="M 61.5 43.0 L 48.5 43.0 Q 43.0 43.0 43.0 48.5 L 43.0 79.5 Q 43.0 85.0 48.5 85.0 L 79.5 85.0 Q 85.0 85.0 85.0 79.5 L 85.0 48.5 Q 85.0 43.0 79.5 43.0 L 76.5 43.0"/>
+    <path d="M 61.5 29.5 L 61.5 43.0 M 29.5 64.0 L 43.0 64.0 M 61.5 85.0 L 61.5 98.5"/>
+  </g>
+
+  <!-- Ultra-fine top specular catchlight along the sculpted glass rails -->
+  <g stroke="url(#mazeBevel)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" transform="translate(0, -1.35)">
+    <path d="M 71.5 98.5 L 86.5 98.5 Q 98.5 98.5 98.5 86.5 L 98.5 41.5 Q 98.5 29.5 86.5 29.5 L 41.5 29.5 Q 29.5 29.5 29.5 41.5 L 29.5 86.5 Q 29.5 98.5 41.5 98.5 L 61.5 98.5"/>
+    <path d="M 61.5 43.0 L 48.5 43.0 Q 43.0 43.0 43.0 48.5 L 43.0 79.5 Q 43.0 85.0 48.5 85.0 L 79.5 85.0 Q 85.0 85.0 85.0 79.5 L 85.0 48.5 Q 85.0 43.0 79.5 43.0 L 76.5 43.0"/>
+    <path d="M 61.5 29.5 L 61.5 43.0 M 29.5 64.0 L 43.0 64.0 M 61.5 85.0 L 61.5 98.5"/>
+  </g>
+</svg>

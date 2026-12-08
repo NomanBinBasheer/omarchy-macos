@@ -14,6 +14,8 @@ ok()   { printf '\033[1;32m  ✓\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m  !\033[0m %s\n' "$*"; }
 
 PLUGINS=(
+  abdullah.prayer-times
+  abdullah.system-usage
   nomanbinbasheer.agents
   nomanbinbasheer.dock
   nomanbinbasheer.macos-active-app
@@ -22,8 +24,12 @@ PLUGINS=(
   nomanbinbasheer.macos-clock
   nomanbinbasheer.macos-control-center
   nomanbinbasheer.macos-spotlight
+  nomanbinbasheer.macos-superwhisper
+  nomanbinbasheer.macos-weather
   nomanbinbasheer.macos-wifi
   nomanbinbasheer.macos-workspaces
+  nomanbinbasheer.macos-world-clock
+  nomanbinbasheer.menu
 )
 
 log "Syncing plugins from $OMARCHY_CFG/plugins/"
@@ -33,6 +39,7 @@ for p in "${PLUGINS[@]}"; do
       --exclude='__pycache__' \
       --exclude='*.pyc' \
       --exclude='*.bak' \
+      --exclude='*.bak.*' \
       "$OMARCHY_CFG/plugins/$p/" "$REPO_DIR/plugins/$p/"
   else
     warn "Missing local plugin: $OMARCHY_CFG/plugins/$p"

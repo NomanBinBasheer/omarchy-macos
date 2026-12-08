@@ -7,7 +7,8 @@ A **macOS 26 Tahoe (Liquid Glass)** desktop transformation for **Omarchy 4.6+** 
 ## What's Included
 
 ### Top Menu Bar (`28px` Liquid Glass)
-- **Apple System Menu** (`nomanbinbasheer.macos-apple-menu`) — Liquid Glass dropdown with *About*, *System Settings*, *Appearance & Themes*, *Force Quit Active App*, *Sleep*, *Restart*, *Shut Down*, and *Lock Screen*. Right-click opens Omarchy's root menu.
+- **Apple System Menu + About This Mac** (`nomanbinbasheer.macos-apple-menu`) — Liquid Glass dropdown with a native-style *About* modal (`AboutWindow.qml`), *System Settings*, *Appearance & Themes*, *Force Quit Active App*, *Sleep*, *Restart*, *Shut Down*, and *Lock Screen*. Right-click opens Omarchy's root menu.
+- **macOS Liquid Glass Command Menu** (`nomanbinbasheer.menu`) — Replaces stock `omarchy.menu` with a floating macOS 26 Tahoe Liquid Glass command palette & SF Symbols icon set.
 - **Active App + File / Window Menus** (`nomanbinbasheer.macos-active-app`) — Bold active application title with working **File** and **Window** menus and macOS hover-switching.
 - **macOS Spaces** (`nomanbinbasheer.macos-workspaces`) — Frosted glass pill for the active workspace and minimal dots for empty spaces (scroll to switch, click active pill to cycle layout).
 - **AI Agents Liquid Glass Panel** (`nomanbinbasheer.agents`) — Apple Intelligence SF Symbols `sparkles` menu bar icon and floating Liquid Glass usage/limits panel.
@@ -17,12 +18,19 @@ A **macOS 26 Tahoe (Liquid Glass)** desktop transformation for **Omarchy 4.6+** 
 - **macOS 26 Tahoe Control Center** (`nomanbinbasheer.macos-control-center`) — Independent floating Liquid Glass capsules & circles with Fresnel specular rims, exact Apple SF Symbols (`switch.2`, `wifi`, `bluetooth`, `sun.min/max`, `speaker.wave.3`, `airplayaudio`, `backward/play/forward.fill`), and in-place drill-down pickers for **Wi-Fi**, **Bluetooth**, **Sound (Output/Input)**, and **Display**, plus **Night Shift**, **Focus / DND**, **Capture**, and **Now Playing (MPRIS)**.
 - **macOS Far-Right Clock** (`nomanbinbasheer.macos-clock`) — `Mon Dec 7  10:51 PM` with a Liquid Glass calendar popup (right-click toggles 12h/24h).
 
+### Floating Liquid Glass Tray & Utility Panels
+- **macOS Weather** (`nomanbinbasheer.macos-weather`) — Replaces stock `omarchy.weather` with an atmospheric Liquid Glass hero card, multi-color Apple Weather SVGs, clickable city search, floating stat pills (**Feels Like**, **Wind**, **Humidity**), and a **3-Day Forecast** with proportional temperature range bars.
+- **macOS World Clock** (`nomanbinbasheer.macos-world-clock`) — Replaces stock `omarchy.elsewhen` with floating day/night Liquid Glass city cards, multi-color weather icons, interactive 3D spinning globe, draggable daylight time-scrubber, and glass city search (preserves your configured cities).
+- **macOS Superwhisper** (`nomanbinbasheer.macos-superwhisper`) — Automatically upgrades `superwhisper.panel` (if installed) with an Apple Green toggle, System Settings colored SF Symbol badges (**Language**, **Tone**, **Microphone**, **View History**, **Settings**), and a frosted click-to-copy dictation card.
+- **macOS System Usage — CPU & Memory** (`abdullah.system-usage`) — Floating Liquid Glass Activity Monitor with a live `CPU | RAM` segmented switcher, 2×2 colored SF Symbol metric tiles, ranked top process pills, and a 4-column per-core meter grid.
+- **macOS Prayer Times** (`abdullah.prayer-times`) — Floating Liquid Glass timetable with sky-colored SF Symbol badges for each prayer (**Fajr**, **Sunrise**, **Dhuhr**, **Asr**, **Maghrib**, **Isha**), upcoming prayer highlight pill, and a circular glass refresh button.
+
 ### Dock & Applications Launcher (`nomanbinbasheer.dock`)
 - **Floating Liquid Glass Dock** — Raised-cosine hover magnification with neighbor spread, macOS launch bounce, floating glass tooltips, running dots, and frosted context menus.
 - **macOS 26 Tahoe Applications Launcher** — Frosted glass window, real Spotlight `TextInput` search bar with I-beam cursor & blinking selection caret, category filter pills, Grid/List toggle, and full-color **MacTahoe** squircle app icons.
 
 ### Visual Polish & Assets
-- **Apple SF Symbols SVG Library** (`assets/macos-sf/`) — 101 crisp vector SVGs shared across the top bar, Control Center, Wi-Fi picker, and Agents panel.
+- **Apple SF Symbols SVG Library** (`assets/macos-sf/`) — Crisp vector SF Symbols and multi-color Apple Weather SVGs shared across every top bar icon, Control Center, Wi-Fi picker, Agents, Weather, World Clock, Superwhisper, System Usage, and Prayer Times.
 - **Hyprland Liquid Glass Blur** (`hypr/macos-blur.lua`) — Multi-pass frosted blur and layer rules for `omarchy-bar`, `omarchy-dock-apps`, and `omarchy-macos-popup`.
 
 ---

@@ -218,10 +218,30 @@ layout["right"] = [
     {"id": "nomanbinbasheer.macos-clock"},
 ]
 
-# Remove duplicated status icons from the collapsible tray drawer while keeping everything else
+# Remove duplicated status icons from the collapsible tray drawer and upgrade matching widgets
+# to their macOS 26 Tahoe Liquid Glass equivalents while preserving inline settings (e.g. cities)
 dup_tray_ids = {"omarchy.network", "omarchy.bluetooth", "omarchy.audio", "omarchy.monitor"}
+tray_upgrades = {
+    "omarchy.weather": "nomanbinbasheer.macos-weather",
+    "omarchy.elsewhen": "nomanbinbasheer.macos-world-clock",
+    "superwhisper.panel": "nomanbinbasheer.macos-superwhisper",
+}
 existing_tray = layout.get("tray", [])
-layout["tray"] = [item for item in existing_tray if not (isinstance(item, dict) and item.get("id") in dup_tray_ids)]
+new_tray = []
+for item in existing_tray:
+    if not isinstance(item, dict):
+        new_tray.append(item)
+        continue
+    item_id = item.get("id")
+    if item_id in dup_tray_ids:
+        continue
+    if item_id in tray_upgrades:
+        upgraded = dict(item)
+        upgraded["id"] = tray_upgrades[item_id]
+        new_tray.append(upgraded)
+    else:
+        new_tray.append(item)
+layout["tray"] = new_tray
 
 # Enable macOS Dock & disable stock omarchy.dock
 dock = data.setdefault("dock", {})
@@ -233,14 +253,17 @@ if not any(isinstance(p, dict) and p.get("id") == "nomanbinbasheer.dock" for p i
     plugins.append({"id": "nomanbinbasheer.dock"})
 
 disabled = data.setdefault("disabledPlugins", [])
-if "omarchy.dock" not in disabled:
-    disabled.append("omarchy.dock")
-if "nomanbinbasheer.dock" in disabled:
-    disabled.remove("nomanbinbasheer.dock")
+for stock_id in ("omarchy.dock", "omarchy.menu"):
+    if stock_id not in disabled:
+        disabled.append(stock_id)
+for custom_id in ("nomanbinbasheer.dock", "nomanbinbasheer.menu"):
+    if custom_id in disabled:
+        disabled.remove(custom_id)
 
 restores = data.setdefault("cloneSourceRestores", [])
-if "nomanbinbasheer.dock" not in restores:
-    restores.append("nomanbinbasheer.dock")
+for custom_id in ("nomanbinbasheer.dock", "nomanbinbasheer.menu"):
+    if custom_id not in restores:
+        restores.append(custom_id)
 
 os.makedirs(os.path.dirname(shell_json_path), exist_ok=True)
 with open(shell_json_path, "w", encoding="utf-8") as f:

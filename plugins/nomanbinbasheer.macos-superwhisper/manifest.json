@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "id": "nomanbinbasheer.macos-superwhisper",
+  "name": "macOS Superwhisper",
+  "version": "1.0.0",
+  "author": "nomanbinbasheer",
+  "description": "macOS 26 Tahoe Liquid Glass Superwhisper dictation panel with live status, settings drill-downs, and latest dictation copy",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "macOS Superwhisper",
+    "description": "macOS 26 Tahoe Liquid Glass Superwhisper panel",
+    "category": "Status",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "iconSize": 18
+    },
+    "schema": [
+      {
+        "key": "iconSize",
+        "type": "integer",
+        "label": "Icon size",
+        "min": 8,
+        "max": 24,
+        "step": 1,
+        "defaultValue": 18
+      }
+    ]
+  }
+}

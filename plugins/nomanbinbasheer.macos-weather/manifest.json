@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "nomanbinbasheer.macos-weather",
+  "name": "macOS Weather",
+  "version": "1.0.0",
+  "author": "nomanbinbasheer",
+  "description": "macOS 26 Tahoe Liquid Glass Weather widget with multi-color Apple Weather icons, city search, and temperature range forecast bars",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "macOS Weather",
+    "description": "macOS 26 Tahoe Liquid Glass Weather widget",
+    "category": "Info",
+    "allowMultiple": false,
+    "settingsForm": "weatherSettings"
+  }
+}

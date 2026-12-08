@@ -36,6 +36,8 @@ PYEOF
   if command -v omarchy >/dev/null 2>&1; then
     omarchy plugin disable nomanbinbasheer.dock >/dev/null 2>&1 || true
     omarchy plugin enable omarchy.dock >/dev/null 2>&1 || true
+    omarchy plugin disable nomanbinbasheer.menu >/dev/null 2>&1 || true
+    omarchy plugin enable omarchy.menu >/dev/null 2>&1 || true
   fi
 fi
 
@@ -49,8 +51,12 @@ for p in \
   nomanbinbasheer.macos-clock \
   nomanbinbasheer.macos-control-center \
   nomanbinbasheer.macos-spotlight \
+  nomanbinbasheer.macos-superwhisper \
+  nomanbinbasheer.macos-weather \
   nomanbinbasheer.macos-wifi \
-  nomanbinbasheer.macos-workspaces
+  nomanbinbasheer.macos-workspaces \
+  nomanbinbasheer.macos-world-clock \
+  nomanbinbasheer.menu
 do
   rm -rf "$PLUGINS_DST/$p"
 done

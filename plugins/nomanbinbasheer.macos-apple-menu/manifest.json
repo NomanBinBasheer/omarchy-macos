@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
   "id": "nomanbinbasheer.macos-apple-menu",
-  "name": "macOS Apple Menu",
-  "version": "1.0.0",
+  "name": "Omarchy macOS Menu",
+  "version": "2.0.0",
   "author": "nomanbinbasheer",
-  "description": "macOS Apple logo button with a Liquid Glass system dropdown menu",
+  "description": "Apple-styled Omarchy logo button with macOS 26 Tahoe Liquid Glass system menu and About This Omarchy window",
   "kinds": ["bar-widget"],
   "entryPoints": {
     "barWidget": "BarWidget.qml"
   },
   "barWidget": {
-    "displayName": "macOS Apple Menu",
-    "description": "macOS Apple system menu with About, Settings, Force Quit, Sleep, Restart, Shut Down, and Lock Screen",
+    "displayName": "Omarchy macOS Menu",
+    "description": "Apple-styled Omarchy system menu with About This Omarchy, Settings, Force Quit, Sleep, Restart, Shut Down, and Lock Screen",
     "category": "Menu",
     "allowMultiple": false,
     "defaultSection": "left"
