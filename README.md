@@ -31,6 +31,7 @@ A **macOS 26 Tahoe (Liquid Glass)** desktop transformation for **Omarchy 4.6+** 
 
 ### Windows, Traffic-Light Titlebars & macOS Snapping
 - **macOS 26 Tahoe Window Chrome & Motion** (`hypr/macos-blur.lua`, `hypr/macos-looknfeel.lua`) — `14px` superellipse rounding, soft elevation shadows, multi-pass Liquid Glass frosted blur, spring motion curves, and authentic left-aligned **Red / Yellow / Green traffic-light titlebars** (`hyprbars`) with double-click zoom.
+- **macOS Inline Traffic Lights** (`nomanbinbasheer.macos-inline-lights`, `bin/macos-inline-lights-state`) — Quickshell service plugin rendering inline Red / Yellow / Green traffic-light window controls directly inside T3 Code's top-left header.
 - **macOS Sequoia/Tahoe Window Snapping** (`bin/macos-window-snap`, `hypr/macos-bindings.lua`) — Full Window menu integration plus `Ctrl + Alt + Left/Right` (50/60/40% snap cycle), `Ctrl + Alt + Up/Return` (Fill/Zoom), `Ctrl + Alt + Down/C` (Center), and `Ctrl + Alt + P` (Tile two windows side-by-side).
 
 ### Visual Polish & Assets

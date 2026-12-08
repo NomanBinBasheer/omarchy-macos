@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "nomanbinbasheer.macos-inline-lights",
+  "name": "macOS Inline Traffic Lights",
+  "version": "1.0.0",
+  "author": "nomanbinbasheer",
+  "description": "Renders inline macOS traffic-light window controls inside T3 Code's top-left header",
+  "kinds": [
+    "service"
+  ],
+  "entryPoints": {
+    "service": "InlineLights.qml"
+  }
+}

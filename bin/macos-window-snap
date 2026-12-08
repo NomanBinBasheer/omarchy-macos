@@ -61,8 +61,13 @@ def get_option_bool(name, default=False):
         return default
 
 
+INLINE_TRAFFIC_LIGHT_CLASSES = {"com.t3tools.T3Code"}
+
+
 def get_titlebar_height(client):
     """Return effective hyprbars height above client area for a floating window."""
+    if (client.get("class") or "") in INLINE_TRAFFIC_LIGHT_CLASSES:
+        return 0
     if not get_option_bool("plugin:hyprbars:enabled", False):
         return 0
     tags = client.get("tags") or []

@@ -23,6 +23,7 @@ PLUGINS=(
   nomanbinbasheer.macos-battery
   nomanbinbasheer.macos-clock
   nomanbinbasheer.macos-control-center
+  nomanbinbasheer.macos-inline-lights
   nomanbinbasheer.macos-spotlight
   nomanbinbasheer.macos-superwhisper
   nomanbinbasheer.macos-weather
@@ -48,12 +49,14 @@ done
 ok "Plugins synced"
 
 log "Syncing helper scripts from $OMARCHY_CFG/bin/"
-if [[ -f "$OMARCHY_CFG/bin/macos-window-snap" ]]; then
-  mkdir -p "$REPO_DIR/bin"
-  cp -a "$OMARCHY_CFG/bin/macos-window-snap" "$REPO_DIR/bin/macos-window-snap"
-  chmod +x "$REPO_DIR/bin/macos-window-snap"
-  ok "Synced bin/macos-window-snap"
-fi
+mkdir -p "$REPO_DIR/bin"
+for script in macos-window-snap macos-inline-lights-state; do
+  if [[ -f "$OMARCHY_CFG/bin/$script" ]]; then
+    cp -a "$OMARCHY_CFG/bin/$script" "$REPO_DIR/bin/$script"
+    chmod +x "$REPO_DIR/bin/$script"
+    ok "Synced bin/$script"
+  fi
+done
 
 log "Syncing SF Symbols SVGs from $OMARCHY_CFG/assets/macos-sf/"
 if [[ -d "$OMARCHY_CFG/assets/macos-sf" ]]; then

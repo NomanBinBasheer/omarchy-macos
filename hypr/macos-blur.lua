@@ -123,6 +123,13 @@ if hl.plugin and hl.plugin.hyprbars then
       add_btn(btn)
     end
   end
+
+  -- T3 Code uses inline macOS traffic lights inside its own 52px topbar (like macOS Electron hiddenInset),
+  -- so suppress the separate hyprbars strip above T3 Code.
+  hl.window_rule({
+    match = { class = "^com\\.t3tools\\.T3Code$" },
+    ["hyprbars:no_bar"] = true,
+  })
 end
 
 hl.layer_rule({

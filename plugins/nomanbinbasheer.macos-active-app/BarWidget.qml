@@ -325,7 +325,11 @@ BarWidget {
 
               MouseArea {
                 id: itemMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                onClicked: { root.close(); if (root.bar && modelData.cmd) root.bar.run(modelData.cmd) }
+                onClicked: {
+                  var cmd = modelData ? String(modelData.cmd || "") : ""
+                  root.close()
+                  if (root.bar && cmd !== "") root.bar.run(cmd)
+                }
               }
             }
           }

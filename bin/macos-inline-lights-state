@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""
+Compute visible inline macOS traffic-light positions for apps that reserve
+hiddenInset space inside their own topbar (currently T3 Code).
+Handles multi-monitor offsets, special workspaces, and floating z-order occlusion.
+"""
+
+import json
+import subprocess
+
+TARGET_CLASSES = {"com.t3tools.T3Code"}
+# Matches T3 Code Electron macOS coordinates:
+# WORKSPACE_TOPBAR_HEIGHT = 52, trafficLightPosition = { x: 16, y: 20 } (12px dots)
+OFFSET_X = 16
+OFFSET_Y = 20
+CLUSTER_W = 52
+CLUSTER_H = 14
+
+
+def hyprctl_json(*args):
+    out = subprocess.check_output(["hyprctl", "-j", *args], text=True)
+    return json.loads(out)
+
+
+def get_bar_height():
+    try:
+        en = hyprctl_json("getoption", "plugin:hyprbars:enabled")
+        if not en.get("bool", False):
+            return 0
+        bh = hyprctl_json("getoption", "plugin:hyprbars:bar_height")
+        return int(bh.get("int", 28))
+    except Exception:
+        return 28
+
+
+def rects_overlap(ax1, ay1, ax2, ay2, bx1, by1, bx2, by2):
+    return ax1 < bx2 and ax2 > bx1 and ay1 < by2 and ay2 > by1
+
+
+def main():
+    try:
+        monitors = hyprctl_json("monitors")
+        clients = hyprctl_json("clients")
+    except Exception:
+        print("[]")
+        return
+
+    bar_h = get_bar_height()
+    mon_by_id = {m["id"]: m for m in monitors}
+    active_ws_by_mon = {
+        m["id"]: (m.get("activeWorkspace") or {}).get("id") for m in monitors
+    }
+    special_open_by_mon = {
+        m["id"]: bool((m.get("specialWorkspace") or {}).get("name")) for m in monitors
+    }
+
+    results = []
+    for w in clients:
+        if w.get("class") not in TARGET_CLASSES:
+            continue
+        if not w.get("mapped") or w.get("hidden"):
+            continue
+        # Hide in true fullscreen (mode 2); show in floating/tiled/maximized (0 or 1).
+        if int(w.get("fullscreen", 0)) == 2:
+            continue
+        mon_id = w.get("monitor")
+        mon = mon_by_id.get(mon_id)
+        if not mon:
+            continue
+        ws_id = (w.get("workspace") or {}).get("id")
+        if ws_id != active_ws_by_mon.get(mon_id):
+            continue
+        if special_open_by_mon.get(mon_id):
+            continue
+
+        at = w.get("at") or [0, 0]
+        sz = w.get("size") or [0, 0]
+        if sz[0] < 160 or sz[1] < 80:
+            continue
+
+        gx = int(at[0]) + OFFSET_X
+        gy = int(at[1]) + OFFSET_Y
+        gx2 = gx + CLUSTER_W
+        gy2 = gy + CLUSTER_H
+
+        w_hist = int(w.get("focusHistoryID", 9999))
+        occluded = False
+        for o in clients:
+            if o.get("address") == w.get("address"):
+                continue
+            if not o.get("mapped") or o.get("hidden"):
+                continue
+            if (o.get("workspace") or {}).get("id") != ws_id:
+                continue
+            o_hist = int(o.get("focusHistoryID", 9999))
+            o_above = (
+                bool(o.get("pinned")) and not bool(w.get("pinned"))
+            ) or (
+                bool(o.get("floating")) and not bool(w.get("floating"))
+            ) or (
+                o_hist < w_hist
+            )
+            if not o_above:
+                continue
+
+            oat = o.get("at") or [0, 0]
+            osz = o.get("size") or [0, 0]
+            o_tags = o.get("tags") or []
+            o_has_bar = (
+                bool(o.get("floating"))
+                and int(o.get("fullscreen", 0)) == 0
+                and (o.get("class") not in TARGET_CLASSES)
+                and any(t.rstrip("*") == "omarchy-titlebar" for t in o_tags)
+            )
+            ox1 = int(oat[0])
+            oy1 = int(oat[1]) - (bar_h if o_has_bar else 0)
+            ox2 = int(oat[0]) + int(osz[0])
+            oy2 = int(oat[1]) + int(osz[1])
+
+            if rects_overlap(gx, gy, gx2, gy2, ox1, oy1, ox2, oy2):
+                occluded = True
+                break
+
+        if occluded:
+            continue
+
+        results.append(
+            {
+                "monitor": mon.get("name", ""),
+                "address": w.get("address", ""),
+                "x": gx - int(mon.get("x", 0)),
+                "y": gy - int(mon.get("y", 0)),
+                "focused": w_hist == 0,
+            }
+        )
+
+    print(json.dumps(results))
+
+
+if __name__ == "__main__":
+    main()

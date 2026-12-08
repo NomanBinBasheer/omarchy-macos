@@ -53,6 +53,7 @@ for p in \
   nomanbinbasheer.macos-battery \
   nomanbinbasheer.macos-clock \
   nomanbinbasheer.macos-control-center \
+  nomanbinbasheer.macos-inline-lights \
   nomanbinbasheer.macos-spotlight \
   nomanbinbasheer.macos-superwhisper \
   nomanbinbasheer.macos-weather \
@@ -64,7 +65,7 @@ do
   rm -rf "$PLUGINS_DST/$p"
 done
 rm -rf "$OMARCHY_CFG/assets/macos-sf"
-rm -f "$OMARCHY_CFG/bin/macos-window-snap"
+rm -f "$OMARCHY_CFG/bin/macos-window-snap" "$OMARCHY_CFG/bin/macos-inline-lights-state"
 ok "Removed plugins, helper scripts, and assets (MacTahoe icon theme left untouched in ~/.local/share/icons/)"
 
 if command -v hyprctl >/dev/null 2>&1; then

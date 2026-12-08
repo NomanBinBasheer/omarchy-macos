@@ -263,8 +263,9 @@ dock["background"] = "glassy"
 dock.setdefault("visibility", "hidden")
 
 plugins = data.setdefault("plugins", [])
-if not any(isinstance(p, dict) and p.get("id") == "nomanbinbasheer.dock" for p in plugins):
-    plugins.append({"id": "nomanbinbasheer.dock"})
+for svc_id in ("nomanbinbasheer.dock", "nomanbinbasheer.macos-inline-lights"):
+    if not any(isinstance(p, dict) and p.get("id") == svc_id for p in plugins):
+        plugins.append({"id": svc_id})
 
 disabled = data.setdefault("disabledPlugins", [])
 for stock_id in ("omarchy.dock", "omarchy.menu"):
