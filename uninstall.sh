@@ -14,15 +14,17 @@ ORIG_BACKUP="$(ls -1d "$OMARCHY_CFG"/backups/pre-omarchy-macos-* 2>/dev/null | h
 
 if [[ -n "$ORIG_BACKUP" && -d "$ORIG_BACKUP" ]]; then
   log "Restoring original pre-macOS configs from $ORIG_BACKUP"
-  [[ -f "$ORIG_BACKUP/shell.json" ]]   && cp -a "$ORIG_BACKUP/shell.json" "$OMARCHY_CFG/shell.json"
-  [[ -f "$ORIG_BACKUP/shell.toml" ]]   && cp -a "$ORIG_BACKUP/shell.toml" "$OMARCHY_CFG/shell.toml"
-  [[ -f "$ORIG_BACKUP/hyprland.lua" ]] && cp -a "$ORIG_BACKUP/hyprland.lua" "$HYPR_CFG/hyprland.lua"
-  ok "Restored shell.json, shell.toml, and hyprland.lua"
+  [[ -f "$ORIG_BACKUP/shell.json" ]]    && cp -a "$ORIG_BACKUP/shell.json" "$OMARCHY_CFG/shell.json"
+  [[ -f "$ORIG_BACKUP/shell.toml" ]]    && cp -a "$ORIG_BACKUP/shell.toml" "$OMARCHY_CFG/shell.toml"
+  [[ -f "$ORIG_BACKUP/hyprland.lua" ]]  && cp -a "$ORIG_BACKUP/hyprland.lua" "$HYPR_CFG/hyprland.lua"
+  [[ -f "$ORIG_BACKUP/looknfeel.lua" ]] && cp -a "$ORIG_BACKUP/looknfeel.lua" "$HYPR_CFG/looknfeel.lua"
+  [[ -f "$ORIG_BACKUP/bindings.lua" ]]  && cp -a "$ORIG_BACKUP/bindings.lua" "$HYPR_CFG/bindings.lua"
+  ok "Restored shell.json, shell.toml, and Hyprland configs"
 else
   warn "No backup directory found in $OMARCHY_CFG/backups/pre-omarchy-macos-*"
-  if [[ -f "$HYPR_CFG/hyprland.lua" ]]; then
-    log "Removing omarchy-macos blur block from $HYPR_CFG/hyprland.lua"
-    python3 - "$HYPR_CFG/hyprland.lua" <<'PYEOF'
+  for hf in "$HYPR_CFG/hyprland.lua" "$HYPR_CFG/looknfeel.lua" "$HYPR_CFG/bindings.lua"; do
+    if [[ -f "$hf" ]]; then
+      python3 - "$hf" <<'PYEOF'
 import re, sys
 p = sys.argv[1]
 with open(p, "r", encoding="utf-8") as f:
@@ -31,8 +33,9 @@ c = re.sub(r"\n?-- BEGIN omarchy-macos.*?-- END omarchy-macos\n?", "\n", c, flag
 with open(p, "w", encoding="utf-8") as f:
     f.write(c)
 PYEOF
-    ok "Cleaned hyprland.lua"
-  fi
+    fi
+  done
+  ok "Cleaned Hyprland configs"
   if command -v omarchy >/dev/null 2>&1; then
     omarchy plugin disable nomanbinbasheer.dock >/dev/null 2>&1 || true
     omarchy plugin enable omarchy.dock >/dev/null 2>&1 || true
@@ -61,7 +64,8 @@ do
   rm -rf "$PLUGINS_DST/$p"
 done
 rm -rf "$OMARCHY_CFG/assets/macos-sf"
-ok "Removed plugins and assets (MacTahoe icon theme left untouched in ~/.local/share/icons/)"
+rm -f "$OMARCHY_CFG/bin/macos-window-snap"
+ok "Removed plugins, helper scripts, and assets (MacTahoe icon theme left untouched in ~/.local/share/icons/)"
 
 if command -v hyprctl >/dev/null 2>&1; then
   hyprctl reload >/dev/null 2>&1 || true

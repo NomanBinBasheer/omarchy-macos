@@ -1,0 +1,357 @@
+#!/usr/bin/env python3
+"""
+macOS Sequoia/Tahoe-style window snapping, zoom/fill, and side-by-side tiling
+for Omarchy + Hyprland.
+
+Actions:
+  zoom [addr]     Toggle macOS Fill (fills usable screen with 8px margins,
+                  keeping rounded corners & traffic-light titlebar) vs restore.
+  left [addr]     Snap to left half (repeat cycles 50% -> 60% -> 40%).
+  right [addr]    Snap to right half (repeat cycles 50% -> 60% -> 40%).
+  top [addr]      Snap to top half.
+  bottom [addr]   Snap to bottom half.
+  center [addr]   Comfortable centered macOS window (~86% of usable area).
+  pair            Tile the 2 most recent windows on the current workspace
+                  side-by-side (50/50) with 8px macOS margins.
+  restore [addr]  Restore pre-snap floating frame (or center).
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+
+MARGIN = 0
+GAP = 2
+STATE_FILE = f"/tmp/omarchy-macos-snap-{os.getuid()}.json"
+
+
+def hyprctl_json(*args):
+    out = subprocess.check_output(["hyprctl", "-j", *args], text=True)
+    return json.loads(out)
+
+
+def hyprctl_eval(lua_code):
+    subprocess.run(
+        ["hyprctl", "eval", lua_code],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+
+
+def get_option_int(name, default=0):
+    try:
+        data = hyprctl_json("getoption", name)
+        return int(data.get("int", default))
+    except Exception:
+        return default
+
+
+def get_option_bool(name, default=False):
+    try:
+        data = hyprctl_json("getoption", name)
+        if "bool" in data:
+            return bool(data["bool"])
+        if "int" in data:
+            return bool(data["int"])
+        return default
+    except Exception:
+        return default
+
+
+def get_titlebar_height(client):
+    """Return effective hyprbars height above client area for a floating window."""
+    if not get_option_bool("plugin:hyprbars:enabled", False):
+        return 0
+    tags = client.get("tags") or []
+    has_tag = any(t.rstrip("*") == "omarchy-titlebar" for t in tags)
+    if not has_tag:
+        return 0
+    return max(0, get_option_int("plugin:hyprbars:bar_height", 28))
+
+
+def get_usable_area(monitor):
+    scale = float(monitor.get("scale") or 1.0)
+    w = int(round(monitor["width"] / scale))
+    h = int(round(monitor["height"] / scale))
+    if int(monitor.get("transform", 0)) % 2 == 1:
+        w, h = h, w
+    res = monitor.get("reserved") or [0, 0, 0, 0]
+    r_left, r_top, r_right, r_bottom = (int(res[i]) for i in range(4))
+    return {
+        "x": int(monitor.get("x", 0)) + r_left,
+        "y": int(monitor.get("y", 0)) + r_top,
+        "w": w - r_left - r_right,
+        "h": h - r_top - r_bottom,
+    }
+
+
+def load_state():
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def save_state(state):
+    tmp = f"{STATE_FILE}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        os.replace(tmp, STATE_FILE)
+    except Exception:
+        pass
+
+
+def normalize_addr(addr):
+    if not addr:
+        return ""
+    addr = addr.strip()
+    if addr.startswith("address:"):
+        addr = addr[len("address:") :]
+    if not addr.startswith("0x"):
+        addr = "0x" + addr
+    return addr.lower()
+
+
+def find_client(clients, addr=None):
+    if addr:
+        target = normalize_addr(addr)
+        for c in clients:
+            if c.get("address", "").lower() == target:
+                return c
+        return None
+    active = hyprctl_json("activewindow")
+    if not active or not active.get("address"):
+        return None
+    target = active["address"].lower()
+    for c in clients:
+        if c.get("address", "").lower() == target:
+            return c
+    return active
+
+
+def find_monitor(monitors, monitor_id):
+    for m in monitors:
+        if m.get("id") == monitor_id:
+            return m
+    for m in monitors:
+        if m.get("focused"):
+            return m
+    return monitors[0]
+
+
+def approx_eq(a, b, tol=16):
+    return abs(a - b) <= tol
+
+
+def compute_fill_rect(area, bar_h, border):
+    x = area["x"] + MARGIN + border
+    y = area["y"] + MARGIN + bar_h + border
+    w = area["w"] - 2 * MARGIN - 2 * border
+    h = area["h"] - 2 * MARGIN - bar_h - 2 * border
+    return (x, y, max(320, w), max(240, h))
+
+
+def compute_center_rect(area, bar_h, border):
+    total_w = min(1320, int(area["w"] * 0.84))
+    total_h = min(820, int(area["h"] * 0.85))
+    client_h = max(300, total_h - bar_h)
+    x = area["x"] + (area["w"] - total_w) // 2
+    y = area["y"] + (area["h"] - (client_h + bar_h)) // 2 + bar_h
+    return (x, y, total_w, client_h)
+
+
+def compute_half_rect(area, bar_h, border, side, ratio=0.5):
+    avail_w = area["w"] - 2 * MARGIN - GAP
+    avail_h = area["h"] - 2 * MARGIN - bar_h
+    if side == "left":
+        w = int(round(avail_w * ratio)) - 2 * border
+        x = area["x"] + MARGIN + border
+        y = area["y"] + MARGIN + bar_h + border
+        h = avail_h - 2 * border
+        return (x, y, max(320, w), max(240, h))
+    if side == "right":
+        w = int(round(avail_w * ratio)) - 2 * border
+        x = area["x"] + area["w"] - MARGIN - border - w
+        y = area["y"] + MARGIN + bar_h + border
+        h = avail_h - 2 * border
+        return (x, y, max(320, w), max(240, h))
+    if side == "top":
+        avail_h_half = (area["h"] - 2 * MARGIN - GAP) // 2
+        w = area["w"] - 2 * MARGIN - 2 * border
+        x = area["x"] + MARGIN + border
+        y = area["y"] + MARGIN + bar_h + border
+        h = avail_h_half - bar_h - 2 * border
+        return (x, y, max(320, w), max(200, h))
+    if side == "bottom":
+        avail_h_half = (area["h"] - 2 * MARGIN - GAP) // 2
+        w = area["w"] - 2 * MARGIN - 2 * border
+        x = area["x"] + MARGIN + border
+        y = area["y"] + MARGIN + avail_h_half + GAP + bar_h + border
+        h = (area["h"] - 2 * MARGIN - GAP - avail_h_half) - bar_h - 2 * border
+        return (x, y, max(320, w), max(200, h))
+    return compute_center_rect(area, bar_h, border)
+
+
+def apply_rect(client, rect, raise_window=True):
+    addr = client["address"]
+    sel = f"address:{addr}"
+    x, y, w, h = (int(v) for v in rect)
+
+    # First ensure the window is not fullscreen/maximized and is floating.
+    prep = []
+    if int(client.get("fullscreen", 0)) != 0:
+        prep.append(f'hl.dispatch(hl.dsp.window.fullscreen({{ mode = "maximized", action = "unset", window = "{sel}" }}))')
+        prep.append(f'hl.dispatch(hl.dsp.window.fullscreen({{ mode = "fullscreen", action = "unset", window = "{sel}" }}))')
+    if not client.get("floating", False):
+        prep.append(f'hl.dispatch(hl.dsp.window.float({{ action = "on", window = "{sel}" }}))')
+
+    if prep:
+        hyprctl_eval("\n".join(prep))
+        # Allow any Omarchy window.fullscreen / floating listener timer to settle.
+        time.sleep(0.06)
+
+    move_cmds = [
+        f'hl.dispatch(hl.dsp.window.resize({{ x = {w}, y = {h}, relative = false, window = "{sel}" }}))',
+        f'hl.dispatch(hl.dsp.window.move({{ x = {x}, y = {y}, relative = false, window = "{sel}" }}))',
+    ]
+    if raise_window:
+        move_cmds.append(f'hl.dispatch(hl.dsp.focus({{ window = "{sel}" }}))')
+        move_cmds.append("hl.dispatch(hl.dsp.window.bring_to_top())")
+    hyprctl_eval("\n".join(move_cmds))
+
+
+def is_matching_rect(client, rect, tol=10):
+    if not client.get("floating", False) or int(client.get("fullscreen", 0)) != 0:
+        return False
+    at = client.get("at") or [0, 0]
+    sz = client.get("size") or [0, 0]
+    x, y, w, h = rect
+    return (
+        approx_eq(at[0], x, tol)
+        and approx_eq(at[1], y, tol)
+        and approx_eq(sz[0], w, tol)
+        and approx_eq(sz[1], h, tol)
+    )
+
+
+def remember_frame(state, client):
+    """Save a non-snapped floating frame so zoom/restore can return to it."""
+    if not client.get("floating", False) or int(client.get("fullscreen", 0)) != 0:
+        return
+    addr = client["address"].lower()
+    at = client.get("at") or [0, 0]
+    sz = client.get("size") or [0, 0]
+    if sz[0] > 100 and sz[1] > 100:
+        state[addr] = {
+            "x": int(at[0]),
+            "y": int(at[1]),
+            "w": int(sz[0]),
+            "h": int(sz[1]),
+        }
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("Usage: macos-window-snap <zoom|left|right|top|bottom|center|pair|restore> [address]", file=sys.stderr)
+        sys.exit(1)
+
+    action = sys.argv[1].lower()
+    arg_addr = sys.argv[2] if len(sys.argv) > 2 else None
+
+    clients = hyprctl_json("clients")
+    monitors = hyprctl_json("monitors")
+    border = get_option_int("general:border_size", 1)
+    state = load_state()
+
+    if action == "pair":
+        active_ws = hyprctl_json("activeworkspace")
+        ws_id = active_ws.get("id")
+        ws_clients = [
+            c
+            for c in clients
+            if c.get("mapped")
+            and not c.get("hidden")
+            and (c.get("workspace") or {}).get("id") == ws_id
+        ]
+        ws_clients.sort(key=lambda c: int(c.get("focusHistoryID", 999)))
+        if len(ws_clients) < 2:
+            if ws_clients:
+                c = ws_clients[0]
+                mon = find_monitor(monitors, c.get("monitor"))
+                area = get_usable_area(mon)
+                bar_h = get_titlebar_height(c)
+                apply_rect(c, compute_half_rect(area, bar_h, border, "left", 0.5))
+            return
+
+        left_win, right_win = ws_clients[0], ws_clients[1]
+        mon = find_monitor(monitors, left_win.get("monitor"))
+        area = get_usable_area(mon)
+        apply_rect(right_win, compute_half_rect(area, get_titlebar_height(right_win), border, "right", 0.5), raise_window=True)
+        apply_rect(left_win, compute_half_rect(area, get_titlebar_height(left_win), border, "left", 0.5), raise_window=True)
+        hyprctl_eval(f'hl.dispatch(hl.dsp.focus({{ window = "address:{left_win["address"]}" }}))')
+        return
+
+    client = find_client(clients, arg_addr)
+    if not client:
+        return
+
+    mon = find_monitor(monitors, client.get("monitor"))
+    area = get_usable_area(mon)
+    bar_h = get_titlebar_height(client)
+    addr = client["address"].lower()
+
+    if action == "zoom":
+        fill_rect = compute_fill_rect(area, bar_h, border)
+        if is_matching_rect(client, fill_rect):
+            saved = state.pop(addr, None)
+            save_state(state)
+            if saved and not is_matching_rect(client, (saved["x"], saved["y"], saved["w"], saved["h"])):
+                apply_rect(client, (saved["x"], saved["y"], saved["w"], saved["h"]))
+            else:
+                apply_rect(client, compute_center_rect(area, bar_h, border))
+        else:
+            remember_frame(state, client)
+            save_state(state)
+            apply_rect(client, fill_rect)
+        return
+
+    if action in ("left", "right"):
+        ratios = (0.5, 0.6, 0.4)
+        next_ratio = 0.5
+        for idx, r in enumerate(ratios):
+            if is_matching_rect(client, compute_half_rect(area, bar_h, border, action, r)):
+                next_ratio = ratios[(idx + 1) % len(ratios)]
+                break
+        else:
+            remember_frame(state, client)
+            save_state(state)
+        apply_rect(client, compute_half_rect(area, bar_h, border, action, next_ratio))
+        return
+
+    if action in ("top", "bottom"):
+        remember_frame(state, client)
+        save_state(state)
+        apply_rect(client, compute_half_rect(area, bar_h, border, action, 0.5))
+        return
+
+    if action == "center":
+        apply_rect(client, compute_center_rect(area, bar_h, border))
+        return
+
+    if action == "restore":
+        saved = state.pop(addr, None)
+        save_state(state)
+        if saved:
+            apply_rect(client, (saved["x"], saved["y"], saved["w"], saved["h"]))
+        else:
+            apply_rect(client, compute_center_rect(area, bar_h, border))
+        return
+
+
+if __name__ == "__main__":
+    main()

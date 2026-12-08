@@ -47,6 +47,14 @@ for p in "${PLUGINS[@]}"; do
 done
 ok "Plugins synced"
 
+log "Syncing helper scripts from $OMARCHY_CFG/bin/"
+if [[ -f "$OMARCHY_CFG/bin/macos-window-snap" ]]; then
+  mkdir -p "$REPO_DIR/bin"
+  cp -a "$OMARCHY_CFG/bin/macos-window-snap" "$REPO_DIR/bin/macos-window-snap"
+  chmod +x "$REPO_DIR/bin/macos-window-snap"
+  ok "Synced bin/macos-window-snap"
+fi
+
 log "Syncing SF Symbols SVGs from $OMARCHY_CFG/assets/macos-sf/"
 if [[ -d "$OMARCHY_CFG/assets/macos-sf" ]]; then
   rsync -a --delete "$OMARCHY_CFG/assets/macos-sf/" "$REPO_DIR/assets/macos-sf/"
@@ -71,7 +79,7 @@ PYEOF
 fi
 
 log "Running portability audit (checking for hardcoded /home/ paths)"
-if grep -rnE "/home/[a-zA-Z0-9._-]+/" "$REPO_DIR/plugins" "$REPO_DIR/assets" "$REPO_DIR/hypr" 2>/dev/null; then
+if grep -rnE "/home/[a-zA-Z0-9._-]+/" "$REPO_DIR/plugins" "$REPO_DIR/assets" "$REPO_DIR/hypr" "$REPO_DIR/bin" 2>/dev/null; then
   warn "Found hardcoded /home/ paths above! Replace them with Quickshell.env(\"HOME\") before pushing."
   exit 1
 else

@@ -70,7 +70,21 @@ if [[ "$PLUGINS_ONLY" -eq 0 ]]; then
   [[ -f "$OMARCHY_CFG/shell.json" ]] && cp -a "$OMARCHY_CFG/shell.json" "$BACKUP_DIR/shell.json"
   [[ -f "$OMARCHY_CFG/shell.toml" ]] && cp -a "$OMARCHY_CFG/shell.toml" "$BACKUP_DIR/shell.toml"
   [[ -f "$HYPR_CFG/hyprland.lua" ]] && cp -a "$HYPR_CFG/hyprland.lua" "$BACKUP_DIR/hyprland.lua"
+  [[ -f "$HYPR_CFG/looknfeel.lua" ]] && cp -a "$HYPR_CFG/looknfeel.lua" "$BACKUP_DIR/looknfeel.lua"
+  [[ -f "$HYPR_CFG/bindings.lua" ]] && cp -a "$HYPR_CFG/bindings.lua" "$BACKUP_DIR/bindings.lua"
   ok "Backup saved"
+fi
+
+# 2. Install helper scripts (macOS window snapping / tiling)
+if [[ -d "$REPO_DIR/bin" ]]; then
+  log "Installing helper scripts -> $OMARCHY_CFG/bin"
+  mkdir -p "$OMARCHY_CFG/bin"
+  for script in "$REPO_DIR/bin"/*; do
+    [[ -f "$script" ]] || continue
+    cp -a "$script" "$OMARCHY_CFG/bin/$(basename "$script")"
+    chmod +x "$OMARCHY_CFG/bin/$(basename "$script")"
+  done
+  ok "Installed helper scripts"
 fi
 
 # 2. Install SF Symbols SVG library
@@ -306,23 +320,18 @@ with open(toml_path, "w", encoding="utf-8") as f:
 PYEOF
 ok "Updated shell.toml (bar height = 28px)"
 
-# 8. Update Hyprland Liquid Glass blur rules in ~/.config/hypr/hyprland.lua (idempotent)
-log "Updating $HYPR_CFG/hyprland.lua with Liquid Glass blur rules"
-python3 - "$HYPR_CFG/hyprland.lua" "$REPO_DIR/hypr/macos-blur.lua" <<'PYEOF'
+# 8. Update Hyprland Liquid Glass blur, traffic-light titlebars, looknfeel, and snapping bindings (idempotent)
+log "Updating Hyprland configs in $HYPR_CFG/"
+python3 - "$HYPR_CFG/hyprland.lua" "$REPO_DIR/hypr/macos-blur.lua" "$HYPR_CFG/looknfeel.lua" "$REPO_DIR/hypr/macos-looknfeel.lua" "$HYPR_CFG/bindings.lua" "$REPO_DIR/hypr/macos-bindings.lua" <<'PYEOF'
 import os
 import re
 import sys
 
-hypr_path = sys.argv[1]
-snippet_path = sys.argv[2]
-
-with open(snippet_path, "r", encoding="utf-8") as f:
-    snippet = f.read().strip()
-
-content = ""
-if os.path.isfile(hypr_path):
-    with open(hypr_path, "r", encoding="utf-8") as f:
-        content = f.read()
+pairs = [
+    (sys.argv[1], sys.argv[2]),
+    (sys.argv[3], sys.argv[4]),
+    (sys.argv[5], sys.argv[6]),
+]
 
 marker_re = re.compile(r"-- BEGIN omarchy-macos.*?-- END omarchy-macos", flags=re.DOTALL)
 legacy_re = re.compile(
@@ -330,22 +339,39 @@ legacy_re = re.compile(
     flags=re.DOTALL,
 )
 
-if marker_re.search(content):
-    content = marker_re.sub(snippet, content, count=1)
-elif legacy_re.search(content):
-    content = legacy_re.sub(snippet + "\n", content, count=1)
-else:
-    if content and not content.endswith("\n"):
-        content += "\n"
-    if content:
-        content += "\n"
-    content += snippet + "\n"
+for target_path, snippet_path in pairs:
+    if not os.path.isfile(snippet_path):
+        continue
+    with open(snippet_path, "r", encoding="utf-8") as f:
+        snippet = f.read().strip()
 
-os.makedirs(os.path.dirname(hypr_path), exist_ok=True)
-with open(hypr_path, "w", encoding="utf-8") as f:
-    f.write(content)
+    content = ""
+    if os.path.isfile(target_path):
+        with open(target_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+    if marker_re.search(content):
+        content = marker_re.sub(snippet, content, count=1)
+    elif target_path.endswith("hyprland.lua") and legacy_re.search(content):
+        content = legacy_re.sub(snippet + "\n", content, count=1)
+    elif target_path.endswith("bindings.lua") and "macos-window-snap" in content:
+        # Already has user's snapping bindings without markers — avoid duplicating
+        continue
+    elif target_path.endswith("looknfeel.lua") and "_macos_real_hyprbars_add_button" in content:
+        # Already has traffic-light hook without markers — avoid duplicating
+        continue
+    else:
+        if content and not content.endswith("\n"):
+            content += "\n"
+        if content:
+            content += "\n"
+        content += snippet + "\n"
+
+    os.makedirs(os.path.dirname(target_path), exist_ok=True)
+    with open(target_path, "w", encoding="utf-8") as f:
+        f.write(content)
 PYEOF
-ok "Updated hyprland.lua"
+ok "Updated hyprland.lua, looknfeel.lua, and bindings.lua"
 
 # 9. Reload Hyprland and Omarchy shell
 if [[ "$NO_RESTART" -eq 0 ]]; then

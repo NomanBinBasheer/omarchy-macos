@@ -85,13 +85,16 @@ BarWidget {
   readonly property color pillHover: isDark ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(0, 0, 0, 0.10)
   readonly property color appleBlue: "#0A84FF"
 
+  readonly property string snapBin: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/bin/macos-window-snap"
+
   readonly property var currentItems: {
     if (activeMenu === "app") {
       return [
-        { kind: "item", label: strings.t("toggleFloat"), shortcut: "⌘T", cmd: "hyprctl dispatch togglefloating" },
-        { kind: "item", label: strings.t("fullscreen"), shortcut: "⌃⌘F", cmd: "hyprctl dispatch fullscreen 0" },
+        { kind: "item", label: strings.t("minimize"), shortcut: "⌘M", cmd: "omarchy-hyprland-window-minimize" },
+        { kind: "item", label: strings.t("zoomWindow"), shortcut: "⌃⌥↑", cmd: root.snapBin + " zoom" },
+        { kind: "item", label: strings.t("fullscreen"), shortcut: "⌘F", cmd: "hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = \"fullscreen\" })'" },
         { kind: "sep" },
-        { kind: "item", label: strings.t("quitApp").arg(root.appName), shortcut: "⌘Q", cmd: "hyprctl dispatch killactive" }
+        { kind: "item", label: strings.t("quitApp").arg(root.appName), shortcut: "⌘Q", cmd: "hyprctl dispatch 'hl.dsp.window.close()'" }
       ]
     }
     if (activeMenu === "file") {
@@ -106,13 +109,19 @@ BarWidget {
     }
     if (activeMenu === "window") {
       return [
-        { kind: "item", label: strings.t("toggleFloat"), shortcut: "⌘T", cmd: "hyprctl dispatch togglefloating" },
-        { kind: "item", label: strings.t("fullscreen"), shortcut: "⌃⌘F", cmd: "hyprctl dispatch fullscreen 0" },
-        { kind: "item", label: strings.t("centerWindow"), shortcut: "", cmd: "hyprctl dispatch centerwindow" },
+        { kind: "item", label: strings.t("minimize"), shortcut: "⌘M", cmd: "omarchy-hyprland-window-minimize" },
+        { kind: "item", label: strings.t("zoomWindow"), shortcut: "⌃⌥↑", cmd: root.snapBin + " zoom" },
+        { kind: "item", label: strings.t("centerWindow"), shortcut: "⌃⌥C", cmd: root.snapBin + " center" },
         { kind: "sep" },
+        { kind: "item", label: strings.t("tileLeft"), shortcut: "⌃⌥←", cmd: root.snapBin + " left" },
+        { kind: "item", label: strings.t("tileRight"), shortcut: "⌃⌥→", cmd: root.snapBin + " right" },
+        { kind: "item", label: strings.t("tilePair"), shortcut: "⌃⌥P", cmd: root.snapBin + " pair" },
+        { kind: "sep" },
+        { kind: "item", label: strings.t("fullscreen"), shortcut: "⌘F", cmd: "hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = \"fullscreen\" })'" },
+        { kind: "item", label: strings.t("toggleFloat"), shortcut: "⌘T", cmd: "hyprctl dispatch 'hl.dsp.window.float({ action = \"toggle\" })'" },
         { kind: "item", label: strings.t("cycleLayout"), shortcut: "⌘L", cmd: "omarchy-hyprland-workspace-layout-toggle" },
         { kind: "sep" },
-        { kind: "item", label: strings.t("closeWindow"), shortcut: "⌘W", cmd: "hyprctl dispatch killactive" }
+        { kind: "item", label: strings.t("closeWindow"), shortcut: "⌘W", cmd: "hyprctl dispatch 'hl.dsp.window.close()'" }
       ]
     }
     return []

@@ -29,9 +29,12 @@ A **macOS 26 Tahoe (Liquid Glass)** desktop transformation for **Omarchy 4.6+** 
 - **Floating Liquid Glass Dock** — Raised-cosine hover magnification with neighbor spread, macOS launch bounce, floating glass tooltips, running dots, and frosted context menus.
 - **macOS 26 Tahoe Applications Launcher** — Frosted glass window, real Spotlight `TextInput` search bar with I-beam cursor & blinking selection caret, category filter pills, Grid/List toggle, and full-color **MacTahoe** squircle app icons.
 
+### Windows, Traffic-Light Titlebars & macOS Snapping
+- **macOS 26 Tahoe Window Chrome & Motion** (`hypr/macos-blur.lua`, `hypr/macos-looknfeel.lua`) — `14px` superellipse rounding, soft elevation shadows, multi-pass Liquid Glass frosted blur, spring motion curves, and authentic left-aligned **Red / Yellow / Green traffic-light titlebars** (`hyprbars`) with double-click zoom.
+- **macOS Sequoia/Tahoe Window Snapping** (`bin/macos-window-snap`, `hypr/macos-bindings.lua`) — Full Window menu integration plus `Ctrl + Alt + Left/Right` (50/60/40% snap cycle), `Ctrl + Alt + Up/Return` (Fill/Zoom), `Ctrl + Alt + Down/C` (Center), and `Ctrl + Alt + P` (Tile two windows side-by-side).
+
 ### Visual Polish & Assets
 - **Apple SF Symbols SVG Library** (`assets/macos-sf/`) — Crisp vector SF Symbols and multi-color Apple Weather SVGs shared across every top bar icon, Control Center, Wi-Fi picker, Agents, Weather, World Clock, Superwhisper, System Usage, and Prayer Times.
-- **Hyprland Liquid Glass Blur** (`hypr/macos-blur.lua`) — Multi-pass frosted blur and layer rules for `omarchy-bar`, `omarchy-dock-apps`, and `omarchy-macos-popup`.
 
 ---
 

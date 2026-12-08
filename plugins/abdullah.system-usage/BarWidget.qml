@@ -100,6 +100,7 @@ BarWidget {
   }
 
   function open(kind) {
+    var wasOpened = opened
     if (!opened) { processSnapshot = null; consumers = null }
     scroll.contentY = 0
     if (!opened || panelKind !== kind) {
@@ -108,15 +109,15 @@ BarWidget {
     }
     panelKind = kind === "memory" ? "memory" : "cpu"
     opened = true
-    popup.refreshAnchor()
+    if (!wasOpened) popup.refreshAnchor()
     refreshDetails()
   }
 
   function close() { opened = false }
 
   function togglePanel(kind) {
-    if (opened && panelKind === kind) close()
-    else open(kind)
+    if (opened && (!kind || panelKind === kind)) close()
+    else open(kind || panelKind)
   }
 
   onOpenedChanged: {
@@ -330,94 +331,61 @@ BarWidget {
     }
   }
 
-  // ==================== TOP BAR CPU & MEMORY PILL BUTTONS ====================
-  implicitWidth: content.implicitWidth
+  // ==================== TOP BAR ACTIVITY MONITOR ICON ====================
+  readonly property bool barFgIsLight: (barFg.r * 0.299 + barFg.g * 0.587 + barFg.b * 0.114) >= 0.5
+  readonly property real peakUsage: Math.max(cpu === null ? 0 : Number(cpu), ram ? Number(ram.percent) : 0)
+  readonly property string barTooltip: "Activity Monitor · CPU " + (cpu === null ? "--" : cpu) + "% · RAM " + (ram ? ram.percent : "--") + "%"
+
+  implicitWidth: activityButton.width
   implicitHeight: bar ? bar.barSize : Style.space(28)
 
-  Row {
-    id: content
-    anchors.verticalCenter: parent.verticalCenter
-    spacing: Style.space(3)
+  Item {
+    id: activityButton
+    width: Style.space(30)
+    height: Math.max(Style.space(20), root.implicitHeight - Style.space(6))
+    anchors.centerIn: parent
 
-    // CPU Pill
-    Item {
-      id: cpuButton
-      width: cpuRow.implicitWidth + Style.space(14)
-      height: Math.max(Style.space(20), root.implicitHeight - Style.space(6))
-      anchors.verticalCenter: parent.verticalCenter
-
-      Rectangle {
-        anchors.fill: parent
-        radius: height / 2
-        color: (root.opened && root.cpuPanel) ? root.barPillActive : (cpuMa.containsMouse ? root.barPillHover : "transparent")
-        border.width: (root.opened && root.cpuPanel) ? 1 : 0
-        border.color: Qt.rgba(1, 1, 1, 0.32)
-        Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
-      }
-
-      Row {
-        id: cpuRow
-        anchors.centerIn: parent
-        spacing: Style.space(4)
-        SfIcon { anchors.verticalCenter: parent.verticalCenter; iconSize: Style.space(13); icon: "cpu"; opacity: (root.opened && root.cpuPanel) ? 1.0 : 0.88 }
-        Text {
-          anchors.verticalCenter: parent.verticalCenter
-          textFormat: Text.PlainText
-          text: (root.cpu === null ? "--" : root.cpu) + "%"
-          color: (root.opened && root.cpuPanel) ? "#FFFFFF" : root.barFg
-          font.family: root.uiFont
-          font.pixelSize: Style.space(12)
-          font.weight: Font.Medium
-        }
-      }
-
-      MouseArea {
-        id: cpuMa
-        anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        onClicked: root.togglePanel("cpu")
-      }
+    Rectangle {
+      anchors.fill: parent
+      radius: Style.space(6)
+      color: root.opened ? root.barPillActive : (activityMa.containsMouse ? root.barPillHover : "transparent")
+      border.width: root.opened ? 1 : 0
+      border.color: Qt.rgba(1, 1, 1, 0.28)
+      Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
     }
 
-    // Memory Pill
-    Item {
-      id: ramButton
-      width: ramRow.implicitWidth + Style.space(14)
-      height: Math.max(Style.space(20), root.implicitHeight - Style.space(6))
-      anchors.verticalCenter: parent.verticalCenter
+    SfIcon {
+      anchors.centerIn: parent
+      iconSize: Style.space(15.5)
+      icon: root.barFgIsLight ? "waveform-path-ecg" : "waveform-path-ecg-dark"
+      opacity: root.opened ? 1.0 : 0.90
+      scale: activityMa.pressed ? 0.92 : 1.0
+      Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
+    }
 
-      Rectangle {
-        anchors.fill: parent
-        radius: height / 2
-        color: (root.opened && !root.cpuPanel) ? root.barPillActive : (ramMa.containsMouse ? root.barPillHover : "transparent")
-        border.width: (root.opened && !root.cpuPanel) ? 1 : 0
-        border.color: Qt.rgba(1, 1, 1, 0.32)
-        Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
-      }
+    // Subtle Apple status dot only when CPU or RAM load is high (>= 85%)
+    Rectangle {
+      visible: root.peakUsage >= 85
+      width: Style.space(5)
+      height: Style.space(5)
+      radius: width / 2
+      anchors.top: parent.top
+      anchors.right: parent.right
+      anchors.topMargin: Style.space(3)
+      anchors.rightMargin: Style.space(3)
+      color: root.peakUsage >= 92 ? root.appleRed : root.appleAmber
+    }
 
-      Row {
-        id: ramRow
-        anchors.centerIn: parent
-        spacing: Style.space(4)
-        SfIcon { anchors.verticalCenter: parent.verticalCenter; iconSize: Style.space(13); icon: "memorychip"; opacity: (root.opened && !root.cpuPanel) ? 1.0 : 0.88 }
-        Text {
-          anchors.verticalCenter: parent.verticalCenter
-          textFormat: Text.PlainText
-          text: (root.ram ? root.ram.percent : "--") + "%"
-          color: (root.opened && !root.cpuPanel) ? "#FFFFFF" : root.barFg
-          font.family: root.uiFont
-          font.pixelSize: Style.space(12)
-          font.weight: Font.Medium
-        }
-      }
-
-      MouseArea {
-        id: ramMa
-        anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        onClicked: root.togglePanel("memory")
+    MouseArea {
+      id: activityMa
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onEntered: if (root.bar && !root.opened) root.bar.showTooltip(root, root.barTooltip)
+      onExited: if (root.bar) root.bar.hideTooltip(root)
+      onClicked: {
+        if (root.bar) root.bar.hideTooltip(root)
+        root.togglePanel("")
       }
     }
   }
@@ -447,9 +415,7 @@ BarWidget {
 
     property real anchorCenterX: popup.width - Style.space(340)
     function refreshAnchor() {
-      var target = root.cpuPanel ? cpuButton : ramButton
-      if (!target) return
-      var pt = target.mapToItem(null, target.width / 2, 0)
+      var pt = activityButton.mapToItem(null, activityButton.width / 2, 0)
       if (pt && isFinite(pt.x) && pt.x > 0) anchorCenterX = pt.x
     }
 
