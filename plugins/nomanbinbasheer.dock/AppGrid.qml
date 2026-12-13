@@ -1,13 +1,20 @@
 import QtQuick
 import QtQuick.Layouts
+import Quickshell
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "DockModel.js" as DockModel
 
-// macOS 26 Tahoe / 27 Spotlight Applications Launcher.
-// Real TextInput search with blinking Apple Blue cursor, category pills,
-// Grid/List toggle, full-color MacTahoe icons, and drag-to-Dock pinning.
+// macOS 26 Tahoe Applications Launcher (Liquid Glass — Dark & Light).
+// Matches shipping macOS 26 Tahoe:
+//  - Clear smoked Dark Liquid Glass (or airy Light Liquid Glass) floating over an unblurred desktop
+//  - Crisp luminous Fresnel perimeter rim & subtle ambient drop shadow
+//  - Open borderless top header: App Store "A" glyph + "Applications" TextInput + circular "•••" View menu
+//  - Flat, borderless horizontally-scrollable glass category pills
+//  - Top 5-app Suggestions row separated by a hairline divider above the A–Z 5-column Grid (or spacious List)
+//  - No heavy default highlight box on open; subtle Liquid Glass focus on hover, typing, or arrow-key navigation
 Item {
   id: root
 
@@ -21,77 +28,97 @@ Item {
   property var uninstallEntry: null
   property var menuEntry: null
   property point menuPoint
+  property bool viewMenuOpen: false
+
   property string filterText: ""
-  property string activeCategory: "all"
+  property string activeCategory: ""
   property bool listView: false
+  onListViewChanged: {
+    Qt.callLater(function() {
+      if (root.listView && list) list.positionViewAtBeginning()
+      else if (!root.listView && grid) grid.positionViewAtBeginning()
+    })
+  }
   property int selectedIndex: 0
+  property bool keyboardNavActive: false
   property var apps: []
+  property var suggestedApps: []
+
+  readonly property bool showSuggestions: root.filterText.trim() === "" && root.activeCategory === "" && root.suggestedApps.length > 0
+  readonly property int suggestionOffset: showSuggestions ? root.suggestedApps.length : 0
+  readonly property int totalNavItems: suggestionOffset + root.apps.length
 
   readonly property string uiFont: "Adwaita Sans"
+  readonly property string sfDir: "file://" + (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/assets/macos-sf/"
   readonly property color themeBg: Commons.Color.menu.background
   readonly property color themeFg: Commons.Color.menu.text
   readonly property bool isDark: (themeBg.r * 0.299 + themeBg.g * 0.587 + themeBg.b * 0.114) < 0.5
+  readonly property string sfSuffix: isDark ? "" : "-dark"
+
+  // Authentic macOS 26 Tahoe Liquid Glass material tokens
+  // Card alpha (0.46 dark / 0.58 light) sits above Hyprland ignore_alpha=0.32 for rich refractive blur,
+  // while letting wallpaper & underlying windows glow softly through the glass.
   readonly property color glassCardFill: isDark
-    ? Qt.rgba(themeBg.r, themeBg.g, themeBg.b, 0.74)
-    : Qt.rgba(0.96, 0.97, 0.99, 0.82)
-  readonly property color glassOuterBorder: isDark
-    ? Qt.rgba(0, 0, 0, 0.42)
-    : Qt.rgba(0, 0, 0, 0.12)
-  readonly property color glassInnerRim: isDark
-    ? Qt.rgba(1, 1, 1, 0.22)
-    : Qt.rgba(1, 1, 1, 0.78)
-  readonly property color glassSearchFill: isDark
-    ? Qt.rgba(1, 1, 1, 0.10)
-    : Qt.rgba(0, 0, 0, 0.055)
+    ? Qt.rgba(0.055, 0.072, 0.112, 0.46)
+    : Qt.rgba(0.95, 0.96, 0.99, 0.58)
+  readonly property color glassOuterRim: isDark
+    ? Qt.rgba(1, 1, 1, 0.28)
+    : Qt.rgba(1, 1, 1, 0.88)
+  readonly property color glassInnerHairline: isDark
+    ? Qt.rgba(1, 1, 1, 0.14)
+    : Qt.rgba(0, 0, 0, 0.09)
   readonly property color glassPillInactive: isDark
-    ? Qt.rgba(1, 1, 1, 0.055)
-    : Qt.rgba(0, 0, 0, 0.04)
+    ? Qt.rgba(1, 1, 1, 0.10)
+    : Qt.rgba(1, 1, 1, 0.52)
   readonly property color glassPillHover: isDark
-    ? Qt.rgba(1, 1, 1, 0.11)
-    : Qt.rgba(0, 0, 0, 0.075)
+    ? Qt.rgba(1, 1, 1, 0.17)
+    : Qt.rgba(1, 1, 1, 0.72)
   readonly property color glassPillActive: isDark
-    ? Qt.rgba(1, 1, 1, 0.22)
-    : Qt.rgba(0, 0, 0, 0.12)
+    ? Qt.rgba(1, 1, 1, 0.27)
+    : Qt.rgba(1, 1, 1, 0.92)
   readonly property color glassTileSelected: isDark
-    ? Qt.rgba(1, 1, 1, 0.11)
-    : Qt.rgba(0, 0, 0, 0.065)
+    ? Qt.rgba(1, 1, 1, 0.13)
+    : Qt.rgba(1, 1, 1, 0.44)
+  readonly property color glassTileHover: isDark
+    ? Qt.rgba(1, 1, 1, 0.09)
+    : Qt.rgba(1, 1, 1, 0.32)
   readonly property color glassTileBorder: isDark
-    ? Qt.rgba(1, 1, 1, 0.18)
-    : Qt.rgba(0, 0, 0, 0.10)
-  readonly property color glassMenuFill: isDark
-    ? Qt.rgba(themeBg.r, themeBg.g, themeBg.b, 0.92)
-    : Qt.rgba(0.97, 0.98, 1.0, 0.95)
+    ? Qt.rgba(1, 1, 1, 0.20)
+    : Qt.rgba(1, 1, 1, 0.65)
+  readonly property color glassPopoverFill: isDark
+    ? Qt.rgba(0.085, 0.102, 0.148, 0.88)
+    : Qt.rgba(0.97, 0.98, 1.0, 0.94)
+  readonly property color primaryText: isDark ? "#F5F7FA" : "#1D1D1F"
   readonly property color appleBlue: "#0A84FF"
 
+  // Exact macOS 26 Tahoe category capsules (clicking active pill toggles back to all apps)
   readonly property var categoryTabs: [
-    { id: "all", label: "All" },
-    { id: "productivity", label: "Productivity" },
-    { id: "development", label: "Development" },
-    { id: "internet", label: "Internet" },
-    { id: "creative", label: "Creative" },
+    { id: "utilities", label: "Utilities" },
+    { id: "productivity", label: "Productivity & Finance" },
     { id: "social", label: "Social" },
-    { id: "utilities", label: "Utilities" }
+    { id: "development", label: "Developer Tools" },
+    { id: "internet", label: "Internet" },
+    { id: "creative", label: "Creativity" }
   ]
 
-  readonly property int iconSize: Math.round(64 * Style.fontScale)
-  readonly property int labelHeight: Math.ceil(labelMetrics.height) * 2
-  readonly property int cellGutter: Style.space(6)
-  readonly property int cellPadding: Style.space(12)
-  readonly property int cellWidth: Math.round(iconSize * 2.08)
-  readonly property int cellHeight: cellPadding * 2 + iconSize + Style.space(8) + labelHeight
-  readonly property int maxColumns: 7
+  // Exact macOS 26 Tahoe Applications proportions (5 columns, compact floating card)
+  readonly property int iconSize: Math.round(62 * Style.fontScale)
+  readonly property int labelHeight: Math.ceil(labelMetrics.height)
+  readonly property int cellPadding: Style.space(8)
+  readonly property int cellWidth: Math.round(iconSize * 2.02)
+  readonly property int cellHeight: cellPadding * 2 + iconSize + Style.space(6) + labelHeight
+  readonly property int maxColumns: 5
   readonly property int visibleRows: 4
-  readonly property int contentMargin: Style.space(24)
-  readonly property int inset: contentMargin + 2
-  readonly property int searchHeight: Style.space(42)
-  readonly property int categoryBarHeight: Style.space(30)
-  readonly property int headerBlockHeight: searchHeight + Style.space(14) + categoryBarHeight + Style.space(10)
-  readonly property int screenMargin: Style.space(42)
+  readonly property int sideInset: Style.space(18)
+  readonly property int headerBarHeight: Style.space(52)
+  readonly property int categoryRowHeight: Style.space(44)
+  readonly property int topChromeHeight: headerBarHeight + 1 + categoryRowHeight
+  readonly property int screenMargin: Style.space(48)
 
-  readonly property int cardWidth: Math.min(panel.width - screenMargin * 2, maxColumns * cellWidth + inset * 2)
-  readonly property int columns: Math.max(1, Math.floor((cardWidth - inset * 2) / cellWidth))
+  readonly property int cardWidth: Math.min(panel.width - screenMargin * 2, maxColumns * cellWidth + sideInset * 2)
+  readonly property int columns: Math.max(1, Math.floor((cardWidth - sideInset * 2) / cellWidth))
   readonly property int gridWidth: columns * cellWidth
-  readonly property int cardHeight: Math.min(panel.height - screenMargin * 2, inset * 2 + headerBlockHeight + visibleRows * cellHeight)
+  readonly property int cardHeight: Math.min(panel.height - screenMargin * 2, topChromeHeight + visibleRows * cellHeight + Style.space(26))
 
   function classifyEntry(entry) {
     if (!entry) return "utilities"
@@ -117,9 +144,72 @@ Item {
     return "utilities"
   }
 
+  function buildSuggestions(allEntries) {
+    var out = []
+    var seen = ({})
+    var byId = ({})
+    for (var i = 0; i < allEntries.length; i++) {
+      var e = allEntries[i]
+      if (e && e.id) byId[String(e.id).toLowerCase()] = e
+    }
+
+    // 1. Prefer pinned / ordered Dock apps (most-used everyday apps on this Mac-style desktop)
+    var pinIds = []
+    if (root.dock) {
+      if (root.dock.order && root.dock.order.length > 0) {
+        for (var o = 0; o < root.dock.order.length; o++) pinIds.push(String(root.dock.order[o]))
+      }
+      var cfgPins = DockModel.pinnedIds(root.dock.dockConfig || ({}), root.dock.defaultDockConfig || ({}))
+      for (var p = 0; p < cfgPins.length; p++) pinIds.push(String(cfgPins[p]))
+    }
+    for (var k = 0; k < pinIds.length && out.length < root.maxColumns; k++) {
+      var key = pinIds[k].toLowerCase()
+      var match = byId[key]
+      if (!match && key.indexOf(".desktop") < 0) match = byId[key + ".desktop"]
+      if (match && !seen[match.id]) {
+        seen[match.id] = true
+        out.push(match)
+      }
+    }
+
+    // 2. Fallback to common everyday apps if fewer than 5 pinned entries matched
+    var preferred = ["google-chrome", "chromium", "t3-code", "org.gnome.nautilus", "ghostty", "alacritty", "figma", "1password", "discord", "obsidian"]
+    for (var j = 0; j < preferred.length && out.length < root.maxColumns; j++) {
+      for (var m = 0; m < allEntries.length && out.length < root.maxColumns; m++) {
+        var cand = allEntries[m]
+        var cid = String(cand.id || "").toLowerCase()
+        var cname = String((root.appLibrary ? root.appLibrary.entryName(cand) : cand.name) || "").toLowerCase()
+        if (!seen[cand.id] && (cid.indexOf(preferred[j]) >= 0 || cname.indexOf(preferred[j]) >= 0)) {
+          seen[cand.id] = true
+          out.push(cand)
+          break
+        }
+      }
+    }
+
+    for (var f = 0; f < allEntries.length && out.length < root.maxColumns; f++) {
+      if (!seen[allEntries[f].id]) {
+        seen[allEntries[f].id] = true
+        out.push(allEntries[f])
+      }
+    }
+    return out
+  }
+
+  function entryAt(navIndex) {
+    if (navIndex < 0 || navIndex >= root.totalNavItems) return null
+    if (root.showSuggestions) {
+      if (navIndex < root.suggestionOffset) return root.suggestedApps[navIndex]
+      return root.apps[navIndex - root.suggestionOffset]
+    }
+    return root.apps[navIndex]
+  }
+
   function open() {
     root.selectedIndex = 0
-    root.activeCategory = "all"
+    root.keyboardNavActive = false
+    root.activeCategory = ""
+    root.viewMenuOpen = false
     if (root.appLibrary) {
       root.appLibrary.refreshIcons()
       root.appLibrary.refreshVersions()
@@ -141,11 +231,13 @@ Item {
     root.dragging = false
     root.dragEntry = null
     root.menuEntry = null
+    root.viewMenuOpen = false
   }
 
   function dragTo(entry, point) {
     if (!root.dragging) {
       root.menuEntry = null
+      root.viewMenuOpen = false
       root.dragEntry = entry
       root.dragging = true
     }
@@ -162,6 +254,7 @@ Item {
   function requestUninstall(entry) {
     if (!entry) return
     root.menuEntry = null
+    root.viewMenuOpen = false
     uninstallConfirm.selectedIndex = 1
     root.uninstallEntry = entry
   }
@@ -179,6 +272,7 @@ Item {
   }
 
   function openMenu(entry, point) {
+    root.viewMenuOpen = false
     root.menuEntry = entry
     root.menuPoint = point
   }
@@ -192,11 +286,14 @@ Item {
     root.appsStale = false
     var rows = root.appLibrary ? root.appLibrary.sortedEntries(root.filterText) : []
     var entries = rows.map(function(row) { return row.entry })
-    if (root.activeCategory !== "all" && root.filterText.trim() === "") {
+    if (root.filterText.trim() === "") {
+      root.suggestedApps = root.buildSuggestions(entries)
+    }
+    if (root.activeCategory !== "" && root.filterText.trim() === "") {
       entries = entries.filter(function(e) { return root.classifyEntry(e) === root.activeCategory })
     }
     root.apps = entries
-    root.selectedIndex = entries.length > 0 ? Math.max(0, Math.min(root.selectedIndex, entries.length - 1)) : 0
+    root.selectedIndex = root.totalNavItems > 0 ? Math.max(0, Math.min(root.selectedIndex, root.totalNavItems - 1)) : 0
     if (grid) grid.positionViewAtBeginning()
     if (list) list.positionViewAtBeginning()
   }
@@ -218,25 +315,34 @@ Item {
     root.filterText = text
     if (searchInput.text !== text) searchInput.text = text
     root.selectedIndex = 0
+    root.keyboardNavActive = text.trim().length > 0
     root.rebuild()
   }
 
-  function setCategory(catId) {
-    root.activeCategory = catId
+  function toggleCategory(catId) {
+    root.activeCategory = (root.activeCategory === catId) ? "" : catId
     root.selectedIndex = 0
+    root.keyboardNavActive = false
     root.rebuild()
     searchInput.forceActiveFocus()
   }
 
   function select(delta) {
-    if (root.apps.length === 0) return
-    root.selectedIndex = Math.max(0, Math.min(root.apps.length - 1, root.selectedIndex + delta))
-    if (root.listView) list.positionViewAtIndex(root.selectedIndex, ListView.Contain)
-    else grid.positionViewAtIndex(root.selectedIndex, GridView.Contain)
+    if (root.totalNavItems === 0) return
+    root.keyboardNavActive = true
+    root.selectedIndex = Math.max(0, Math.min(root.totalNavItems - 1, root.selectedIndex + delta))
+    var mainIdx = root.selectedIndex - root.suggestionOffset
+    if (mainIdx < 0) {
+      if (root.listView) list.positionViewAtBeginning()
+      else grid.positionViewAtBeginning()
+    } else {
+      if (root.listView) list.positionViewAtIndex(mainIdx, ListView.Contain)
+      else grid.positionViewAtIndex(mainIdx, GridView.Contain)
+    }
   }
 
-  function launch(index) {
-    var entry = root.apps[index]
+  function launch(navIndex) {
+    var entry = root.entryAt(navIndex)
     if (!entry || !root.appLibrary) return
     root.close()
     if (root.dock) root.dock.launchEntry(entry)
@@ -246,7 +352,7 @@ Item {
   FontMetrics {
     id: labelMetrics
     font.family: root.uiFont
-    font.pixelSize: Style.space(12.5)
+    font.pixelSize: Style.space(12)
   }
 
   property bool appsStale: false
@@ -267,37 +373,23 @@ Item {
     shown: root.opened
     WlrLayershell.namespace: "omarchy-dock-apps"
 
-    // Soft translucent scrim behind floating Liquid Glass launcher
-    Rectangle {
-      anchors.fill: parent
-      color: Qt.rgba(0, 0, 0, root.isDark ? 0.34 : 0.22)
-      opacity: root.dragging ? 0 : 1
-
-      Behavior on opacity {
-        id: scrimFade
-        NumberAnimation { duration: Style.duration(scrimFade.targetValue > 0 ? 170 : 110); easing.type: Easing.OutCubic }
-      }
-    }
-
+    // Transparent dismiss layer: desktop stays 100% sharp, unblurred, and undimmed
     MouseArea {
       anchors.fill: parent
       acceptedButtons: Qt.LeftButton | Qt.RightButton
       onClicked: {
         if (root.menuEntry) root.menuEntry = null
+        else if (root.viewMenuOpen) root.viewMenuOpen = false
         else root.close()
       }
     }
 
-    // macOS 26 Tahoe / 27 Liquid Glass Floating Applications Window
-    Rectangle {
-      id: card
+    Item {
+      id: cardStage
       width: root.cardWidth
       height: root.cardHeight
-      anchors.centerIn: parent
-      radius: Style.space(28)
-      color: root.glassCardFill
-      border.width: 1
-      border.color: root.glassOuterBorder
+      anchors.horizontalCenter: parent.horizontalCenter
+      y: Math.max(Style.space(42), Math.round((parent.height - height) * 0.44))
 
       property real shownProgress: (root.opened && !root.dragging) ? 1 : 0
       Behavior on shownProgress {
@@ -309,158 +401,136 @@ Item {
         }
       }
       opacity: shownProgress
-      scale: 0.95 + 0.05 * shownProgress
+      scale: 0.96 + 0.04 * shownProgress
 
-      // Inner Liquid Glass specular sheen & crisp 1px rim
+      // Soft ambient elevation shadow (combined alpha ~0.22 stays strictly below Hyprland ignore_alpha=0.32
+      // so Hyprland blurs ONLY the Liquid Glass card and never bleeds blur onto the shadow)
       Rectangle {
+        x: -14; y: -4
+        width: parent.width + 28; height: parent.height + 32
+        radius: Style.space(38)
+        color: Qt.rgba(0, 0, 0, root.isDark ? 0.06 : 0.04)
+      }
+      Rectangle {
+        x: -7; y: -1
+        width: parent.width + 14; height: parent.height + 16
+        radius: Style.space(32)
+        color: Qt.rgba(0, 0, 0, root.isDark ? 0.08 : 0.06)
+      }
+      Rectangle {
+        x: -2; y: 1
+        width: parent.width + 4; height: parent.height + 6
+        radius: Style.space(28)
+        color: Qt.rgba(0, 0, 0, root.isDark ? 0.10 : 0.08)
+      }
+
+      // macOS 26 Tahoe Liquid Glass Floating Card
+      Rectangle {
+        id: card
         anchors.fill: parent
-        anchors.margins: 1
-        radius: Math.max(4, parent.radius - 1)
+        radius: Style.space(26)
+        color: root.glassCardFill
         border.width: 1
-        border.color: root.glassInnerRim
-        gradient: Gradient {
-          GradientStop { position: 0.0; color: root.isDark ? Qt.rgba(1, 1, 1, 0.13) : Qt.rgba(1, 1, 1, 0.45) }
-          GradientStop { position: 0.22; color: Qt.rgba(1, 1, 1, 0.025) }
-          GradientStop { position: 1.0; color: root.isDark ? Qt.rgba(1, 1, 1, 0.04) : Qt.rgba(1, 1, 1, 0.14) }
+        border.color: root.glassOuterRim
+
+        // Liquid Glass Fresnel specular highlight gradient (top & bottom refraction sheen)
+        Rectangle {
+          anchors.fill: parent
+          anchors.margins: 1
+          radius: Math.max(4, parent.radius - 1)
+          gradient: Gradient {
+            GradientStop { position: 0.0; color: root.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.56) }
+            GradientStop { position: 0.12; color: root.isDark ? Qt.rgba(1, 1, 1, 0.03) : Qt.rgba(1, 1, 1, 0.16) }
+            GradientStop { position: 0.88; color: Qt.rgba(1, 1, 1, 0.01) }
+            GradientStop { position: 1.0; color: root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.28) }
+          }
         }
-      }
 
-      MouseArea {
-        anchors.fill: parent
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onClicked: {
-          root.menuEntry = null
-          searchInput.forceActiveFocus()
+        MouseArea {
+          anchors.fill: parent
+          acceptedButtons: Qt.LeftButton | Qt.RightButton
+          onClicked: {
+            root.menuEntry = null
+            root.viewMenuOpen = false
+            searchInput.forceActiveFocus()
+          }
         }
-      }
 
-      ConfirmDialog {
-        id: uninstallConfirm
+        ConfirmDialog {
+          id: uninstallConfirm
 
-        anchors.fill: parent
-        opened: !!root.uninstallEntry
-        z: 10
-        message: Commons.I18n.t("common.uninstallConfirm").arg(root.uninstallEntry && root.appLibrary ? root.appLibrary.entryName(root.uninstallEntry) : "")
-        confirmText: Commons.I18n.t("common.uninstall")
-        background: root.glassMenuFill
-        foreground: root.themeFg
-        scrim: Qt.rgba(0, 0, 0, 0.44)
-        selectedBackground: root.appleBlue
-        selectedText: "#FFFFFF"
-        fontFamily: root.uiFont
-        cornerRadius: Style.space(18)
-        onCanceled: root.cancelUninstall()
-        onConfirmed: root.confirmUninstall()
-      }
+          anchors.fill: parent
+          opened: !!root.uninstallEntry
+          z: 20
+          message: Commons.I18n.t("common.uninstallConfirm").arg(root.uninstallEntry && root.appLibrary ? root.appLibrary.entryName(root.uninstallEntry) : "")
+          confirmText: Commons.I18n.t("common.uninstall")
+          background: root.glassPopoverFill
+          foreground: root.primaryText
+          scrim: Qt.rgba(0, 0, 0, 0.42)
+          selectedBackground: root.appleBlue
+          selectedText: "#FFFFFF"
+          fontFamily: root.uiFont
+          cornerRadius: Style.space(18)
+          onCanceled: root.cancelUninstall()
+          onConfirmed: root.confirmUninstall()
+        }
 
-      Column {
-        width: root.gridWidth
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        anchors.topMargin: root.contentMargin
-        anchors.bottomMargin: root.contentMargin
-        spacing: Style.space(10)
+        ColumnLayout {
+          anchors.fill: parent
+          spacing: 0
 
-        // Top Bar: Centered macOS Spotlight Search Pill + Grid/List Segmented Switch
-        Item {
-          width: parent.width
-          height: root.searchHeight
+          // ── 1. Exact macOS 26 Tahoe Borderless Top Header Bar ────────────
+          // App Store "A" glyph | open "Applications" TextInput | clear "x" | circular "•••" View menu
+          Item {
+            Layout.fillWidth: true
+            Layout.preferredHeight: root.headerBarHeight
 
-          // Real interactive Spotlight Search Pill with blinking cursor & I-beam pointer
-          Rectangle {
-            id: searchPill
-            anchors.centerIn: parent
-            width: Math.min(parent.width - Style.space(140), Style.space(450))
-            height: root.searchHeight
-            radius: height / 2
-            color: root.glassSearchFill
-            border.width: searchInput.activeFocus ? 1.5 : 1
-            border.color: searchInput.activeFocus
-              ? Qt.rgba(root.appleBlue.r, root.appleBlue.g, root.appleBlue.b, 0.78)
-              : root.glassTileBorder
-
-            Behavior on border.color { ColorAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
-
-            // Whole pill shows I-beam cursor and focuses the real TextInput on click
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.IBeamCursor
-              onPressed: function(mouse) {
-                searchInput.forceActiveFocus()
-                mouse.accepted = false
-              }
-            }
-
-            // Crisp vector magnifying glass icon
-            Item {
-              id: searchIcon
+            // App Store "A" glyph (Apple SF style)
+            Image {
+              id: appStoreGlyph
               anchors.left: parent.left
-              anchors.leftMargin: Style.space(16)
+              anchors.leftMargin: root.sideInset
               anchors.verticalCenter: parent.verticalCenter
-              width: Style.space(15)
-              height: Style.space(15)
-              opacity: (searchInput.activeFocus || root.filterText.length > 0) ? 0.90 : 0.55
-
-              Rectangle {
-                x: Style.space(1)
-                y: Style.space(1)
-                width: Style.space(10)
-                height: Style.space(10)
-                radius: width / 2
-                color: "transparent"
-                border.width: Math.max(1.5, Style.spaceReal(1.6))
-                border.color: root.themeFg
-                antialiasing: true
-              }
-
-              Rectangle {
-                x: Style.space(10)
-                y: Style.space(8.8)
-                width: Math.max(1.5, Style.spaceReal(1.7))
-                height: Style.space(5.2)
-                radius: width / 2
-                color: root.themeFg
-                rotation: -45
-                antialiasing: true
-              }
+              width: Style.space(22)
+              height: Style.space(22)
+              sourceSize: Qt.size(64, 64)
+              source: root.sfDir + "appstore-a" + root.sfSuffix + ".svg"
+              fillMode: Image.PreserveAspectFit
+              opacity: 0.80
+              smooth: true
+              mipmap: true
             }
 
-            // Real native TextInput with Apple Blue blinking caret & full selection/copy/paste!
+            // Open borderless Applications search TextInput
             TextInput {
               id: searchInput
-              anchors.left: searchIcon.right
-              anchors.leftMargin: Style.space(10)
-              anchors.right: clearBtn.visible ? clearBtn.left : parent.right
-              anchors.rightMargin: Style.space(14)
+              anchors.left: appStoreGlyph.right
+              anchors.leftMargin: Style.space(11)
+              anchors.right: clearBtn.visible ? clearBtn.left : moreBtn.left
+              anchors.rightMargin: Style.space(8)
               anchors.verticalCenter: parent.verticalCenter
-              color: root.themeFg
-              selectionColor: Qt.rgba(root.appleBlue.r, root.appleBlue.g, root.appleBlue.b, 0.38)
-              selectedTextColor: "#FFFFFF"
+              height: parent.height
+              verticalAlignment: TextInput.AlignVCenter
+              color: root.primaryText
+              selectionColor: Qt.rgba(0.04, 0.52, 1.0, 0.35)
+              selectedTextColor: root.primaryText
               font.family: root.uiFont
-              font.pixelSize: Style.space(15)
+              font.pixelSize: Style.space(20)
               font.weight: Font.Normal
-              selectByMouse: true
               clip: true
-              focus: true
-              activeFocusOnTab: true
+              selectByMouse: true
               cursorVisible: activeFocus
-
               cursorDelegate: Rectangle {
-                id: macCursor
                 width: 2
+                height: Style.space(24)
                 radius: 1
-                color: root.appleBlue
-                visible: searchInput.activeFocus
-                opacity: 1
-
+                color: root.isDark ? Qt.rgba(1, 1, 1, 0.88) : Qt.rgba(0, 0, 0, 0.78)
+                visible: searchInput.activeFocus && searchInput.cursorVisible
                 SequentialAnimation on opacity {
-                  running: searchInput.activeFocus && root.opened
                   loops: Animation.Infinite
-                  NumberAnimation { to: 1; duration: 480 }
-                  NumberAnimation { to: 0; duration: 120 }
-                  NumberAnimation { to: 0; duration: 360 }
-                  NumberAnimation { to: 1; duration: 120 }
+                  running: searchInput.activeFocus
+                  NumberAnimation { from: 1.0; to: 1.0; duration: 520 }
+                  NumberAnimation { from: 0.0; to: 0.0; duration: 520 }
                 }
               }
 
@@ -471,9 +541,15 @@ Item {
                   if (uninstallConfirm.handleKey(event)) event.accepted = true
                   return
                 }
+                var rkey = Util.readingKey(event)
+                var noSel = (searchInput.selectedText === "")
+                var atEnd = (searchInput.cursorPosition === searchInput.text.length)
+
                 if (event.key === Qt.Key_Escape) {
                   if (root.menuEntry) root.menuEntry = null
+                  else if (root.viewMenuOpen) root.viewMenuOpen = false
                   else if (searchInput.text.length > 0) searchInput.text = ""
+                  else if (root.activeCategory !== "") root.toggleCategory(root.activeCategory)
                   else root.close()
                   event.accepted = true
                 } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
@@ -491,56 +567,62 @@ Item {
                 } else if (event.key === Qt.Key_Backtab) {
                   root.select(-1)
                   event.accepted = true
-                } else if (searchInput.text.length === 0 && Util.readingKey(event) === Qt.Key_Left) {
-                  root.select(-1)
-                  event.accepted = true
-                } else if (searchInput.text.length === 0 && Util.readingKey(event) === Qt.Key_Right) {
+                } else if (rkey === Qt.Key_Right && noSel && atEnd) {
+                  // Works both when search is empty and while filtering (e.g. "chro" -> Chromium -> Google Chrome)
                   root.select(1)
                   event.accepted = true
+                } else if (rkey === Qt.Key_Left && noSel && (searchInput.text.length === 0 || (atEnd && root.selectedIndex > 0))) {
+                  root.select(-1)
+                  event.accepted = true
+                } else if (event.key === Qt.Key_1 && (event.modifiers & Qt.ControlModifier)) {
+                  root.listView = false
+                  root.viewMenuOpen = false
+                  event.accepted = true
+                } else if (event.key === Qt.Key_2 && (event.modifiers & Qt.ControlModifier)) {
+                  root.listView = true
+                  root.viewMenuOpen = false
+                  event.accepted = true
                 } else if (event.key === Qt.Key_Delete && searchInput.text.length === 0) {
-                  root.requestUninstall(root.apps[root.selectedIndex])
+                  root.requestUninstall(root.entryAt(root.selectedIndex))
                   event.accepted = true
                 }
               }
 
-              // Placeholder text (sits behind cursor cleanly)
               Text {
                 anchors.fill: parent
                 verticalAlignment: Text.AlignVCenter
                 visible: searchInput.text.length === 0
                 textFormat: Text.PlainText
-                text: "Search Applications"
-                color: root.themeFg
-                opacity: 0.44
+                text: "Applications"
+                color: root.primaryText
+                opacity: 0.48
                 font.family: root.uiFont
-                font.pixelSize: Style.space(15)
+                font.pixelSize: Style.space(20)
                 elide: Text.ElideRight
                 renderType: Text.NativeRendering
               }
             }
 
-            // Clear filter pill button
-            Rectangle {
+            // Clear button (only shown when text is typed)
+            Item {
               id: clearBtn
               visible: searchInput.text.length > 0
-              anchors.right: parent.right
-              anchors.rightMargin: Style.space(10)
+              anchors.right: moreBtn.left
+              anchors.rightMargin: Style.space(6)
               anchors.verticalCenter: parent.verticalCenter
-              width: Style.space(20)
-              height: Style.space(20)
-              radius: width / 2
-              color: clearMa.containsMouse
-                ? (root.isDark ? Qt.rgba(1, 1, 1, 0.25) : Qt.rgba(0, 0, 0, 0.16))
-                : (root.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.09))
+              width: Style.space(22)
+              height: Style.space(22)
 
-              Text {
+              Image {
                 anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: "×"
-                color: root.themeFg
-                font.family: root.uiFont
-                font.pixelSize: Style.space(13)
-                font.weight: Font.Bold
+                width: Style.space(16)
+                height: Style.space(16)
+                sourceSize: Qt.size(48, 48)
+                source: root.sfDir + "xmark-circle-fill.svg"
+                fillMode: Image.PreserveAspectFit
+                opacity: clearMa.containsMouse ? 0.85 : 0.45
+                smooth: true
+                mipmap: true
               }
 
               MouseArea {
@@ -554,386 +636,324 @@ Item {
                 }
               }
             }
-          }
 
-          // Top-Right macOS Tahoe Grid / List View Segmented Pill
-          Rectangle {
-            anchors.right: parent.right
-            anchors.rightMargin: root.cellGutter
-            anchors.verticalCenter: parent.verticalCenter
-            width: Style.space(64)
-            height: Style.space(30)
-            radius: height / 2
-            color: root.glassPillInactive
-            border.width: 1
-            border.color: root.glassTileBorder
-
-            Row {
-              anchors.fill: parent
-              anchors.margins: 2
-
-              Rectangle {
-                width: (parent.width) / 2
-                height: parent.height
-                radius: height / 2
-                color: !root.listView ? root.glassPillActive : (gridBtnMa.containsMouse ? root.glassPillHover : "transparent")
-                Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
-
-                // Crisp SF-style 2x2 grid glyph
-                Grid {
-                  anchors.centerIn: parent
-                  columns: 2
-                  spacing: Style.space(2)
-                  opacity: !root.listView ? 1.0 : 0.52
-
-                  Repeater {
-                    model: 4
-                    Rectangle {
-                      width: Style.space(4.5)
-                      height: Style.space(4.5)
-                      radius: Style.space(1.2)
-                      color: root.themeFg
-                    }
-                  }
-                }
-
-                MouseArea {
-                  id: gridBtnMa
-                  anchors.fill: parent
-                  hoverEnabled: true
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: { root.listView = false; searchInput.forceActiveFocus() }
-                }
-              }
-
-              Rectangle {
-                width: (parent.width) / 2
-                height: parent.height
-                radius: height / 2
-                color: root.listView ? root.glassPillActive : (listBtnMa.containsMouse ? root.glassPillHover : "transparent")
-                Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
-
-                // Crisp SF-style 3-row list glyph
-                Column {
-                  anchors.centerIn: parent
-                  spacing: Style.space(2.2)
-                  opacity: root.listView ? 1.0 : 0.52
-
-                  Repeater {
-                    model: 3
-                    Rectangle {
-                      width: Style.space(11)
-                      height: Math.max(1.5, Style.spaceReal(1.6))
-                      radius: height / 2
-                      color: root.themeFg
-                    }
-                  }
-                }
-
-                MouseArea {
-                  id: listBtnMa
-                  anchors.fill: parent
-                  hoverEnabled: true
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: { root.listView = true; searchInput.forceActiveFocus() }
-                }
-              }
-            }
-          }
-        }
-
-        // macOS 26 Tahoe Horizontal Category Filter Pills Row
-        Item {
-          width: parent.width
-          height: root.categoryBarHeight
-
-          Row {
-            anchors.centerIn: parent
-            spacing: Style.space(6)
-
-            Repeater {
-              model: root.categoryTabs
-
-              Rectangle {
-                required property var modelData
-                readonly property bool isActive: root.activeCategory === modelData.id && root.filterText.trim() === ""
-
-                width: Math.ceil(catLabel.implicitWidth) + Style.space(22)
-                height: Style.space(28)
-                radius: height / 2
-                color: isActive ? root.glassPillActive : (catMa.containsMouse ? root.glassPillHover : root.glassPillInactive)
-                border.width: 1
-                border.color: isActive ? root.glassInnerRim : root.glassTileBorder
-
-                Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
-
-                Text {
-                  id: catLabel
-                  anchors.centerIn: parent
-                  textFormat: Text.PlainText
-                  text: modelData.label
-                  color: root.themeFg
-                  opacity: isActive ? 1.0 : 0.72
-                  font.family: root.uiFont
-                  font.pixelSize: Style.space(12)
-                  font.weight: isActive ? Font.DemiBold : Font.Medium
-                  renderType: Text.NativeRendering
-                }
-
-                MouseArea {
-                  id: catMa
-                  anchors.fill: parent
-                  hoverEnabled: true
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: {
-                    if (root.filterText.trim() !== "") searchInput.text = ""
-                    root.setCategory(modelData.id)
-                  }
-                }
-              }
-            }
-          }
-        }
-
-        // Main App Grid / List Container
-        Item {
-          width: parent.width
-          height: parent.height - root.headerBlockHeight
-
-          // Grid Mode (macOS Tahoe Applications Grid)
-          GridView {
-            id: grid
-            visible: !root.listView
-            objectName: "appGrid"
-            anchors.fill: parent
-            model: root.apps
-            clip: true
-            cellWidth: root.cellWidth
-            cellHeight: root.cellHeight
-            boundsBehavior: Flickable.StopAtBounds
-
-            WheelHandler {
-              acceptedDevices: PointerDevice.TouchPad
-              target: null
-              onWheel: function(event) {
-                var bottom = grid.originY + Math.max(0, grid.contentHeight - grid.height)
-                grid.contentY = Math.max(grid.originY, Math.min(bottom, grid.contentY - event.pixelDelta.y * Style.touchpadScrollFactor))
-              }
-            }
-
-            delegate: Item {
-              id: cell
-
-              required property int index
-              required property var modelData
-              readonly property bool selected: index === root.selectedIndex
-              readonly property bool hovered: cellMouse.containsMouse
-              property point pressPoint
-              property bool moved: false
-
-              width: root.cellWidth
-              height: root.cellHeight
-
-              // Soft Liquid Glass hover/selection card
-              Rectangle {
-                anchors.fill: parent
-                anchors.margins: Style.space(4)
-                radius: Style.space(18)
-                color: (cell.hovered || cell.selected) ? root.glassTileSelected : "transparent"
-                border.width: cell.selected ? 1 : 0
-                border.color: root.glassTileBorder
-                opacity: cell.hovered || cell.selected ? 1 : 0
-
-                Behavior on opacity { NumberAnimation { duration: Style.duration(110); easing.type: Easing.OutCubic } }
-              }
+            // Circular "•••" View Options Menu Button (exact macOS 26 Tahoe top-right button)
+            Rectangle {
+              id: moreBtn
+              anchors.right: parent.right
+              anchors.rightMargin: root.sideInset - Style.space(2)
+              anchors.verticalCenter: parent.verticalCenter
+              width: Style.space(28)
+              height: Style.space(28)
+              radius: width / 2
+              color: (root.viewMenuOpen || moreMa.containsMouse) ? root.glassPillHover : "transparent"
 
               Image {
-                id: icon
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: root.cellPadding
-                width: root.iconSize
-                height: root.iconSize
-                sourceSize: Qt.size(root.iconSize * 2, root.iconSize * 2)
-                source: root.appLibrary ? root.appLibrary.iconSource(cell.modelData.icon) : ""
+                anchors.centerIn: parent
+                width: Style.space(22)
+                height: Style.space(22)
+                sourceSize: Qt.size(64, 64)
+                source: root.sfDir + "ellipsis-circle" + root.sfSuffix + ".svg"
                 fillMode: Image.PreserveAspectFit
-                asynchronous: false
+                opacity: (root.viewMenuOpen || moreMa.containsMouse) ? 0.96 : 0.72
                 smooth: true
                 mipmap: true
-                scale: cellMouse.pressed ? 0.93 : ((cell.hovered || cell.selected) ? 1.07 : 1.0)
-
-                Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
-              }
-
-              Text {
-                id: label
-                anchors.top: icon.bottom
-                anchors.topMargin: Style.space(8)
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: parent.width - Style.space(16)
-                textFormat: Text.PlainText
-                text: root.appLibrary ? root.appLibrary.entryName(cell.modelData) : ""
-                color: root.themeFg
-                opacity: (cell.hovered || cell.selected) ? 1.0 : 0.88
-                font.family: root.uiFont
-                font.pixelSize: Style.space(12.5)
-                font.weight: (cell.hovered || cell.selected) ? Font.DemiBold : Font.Medium
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignTop
-                wrapMode: Text.Wrap
-                maximumLineCount: 2
-                elide: Text.ElideRight
-                renderType: Text.NativeRendering
               }
 
               MouseArea {
-                id: cellMouse
+                id: moreMa
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                preventStealing: true
-                onContainsMouseChanged: if (containsMouse && !root.dragging && !root.menuEntry) root.selectedIndex = cell.index
-                onPressed: function(event) {
-                  cell.moved = false
-                  cell.pressPoint = Qt.point(event.x, event.y)
-                }
-                onPositionChanged: function(event) {
-                  if (!(pressedButtons & Qt.LeftButton)) return
-                  if (!cell.moved && Math.hypot(event.x - cell.pressPoint.x, event.y - cell.pressPoint.y) > Style.space(4)) cell.moved = true
-                  if (cell.moved) root.dragTo(cell.modelData, cell.mapToItem(panel.contentItem, event.x, event.y))
-                }
-                onReleased: function(event) {
-                  if (root.dragging && event.button === Qt.LeftButton) root.dropDrag()
-                }
-                onCanceled: if (root.dragging) root.close()
-                onClicked: function(event) {
-                  if (cell.moved) return
-                  root.selectedIndex = cell.index
-                  if (event.button === Qt.RightButton) {
-                    root.openMenu(cell.modelData, cell.mapToItem(panel.contentItem, event.x, event.y))
-                    return
-                  }
-                  if (root.menuEntry) {
-                    root.menuEntry = null
-                    return
-                  }
-                  root.launch(cell.index)
+                onClicked: {
+                  root.menuEntry = null
+                  root.viewMenuOpen = !root.viewMenuOpen
                 }
               }
             }
           }
 
-          // List Mode (macOS Tahoe Spotlight List View)
-          ListView {
-            id: list
-            visible: root.listView
-            anchors.fill: parent
-            anchors.leftMargin: Style.space(8)
-            anchors.rightMargin: Style.space(12)
-            model: root.apps
-            clip: true
-            spacing: Style.space(3)
-            boundsBehavior: Flickable.StopAtBounds
-
-            delegate: Rectangle {
-              id: listRow
-              required property int index
-              required property var modelData
-              readonly property bool selected: index === root.selectedIndex
-
-              width: list.width
-              height: Style.space(48)
-              radius: Style.space(12)
-              color: (selected || listRowMa.containsMouse) ? root.glassTileSelected : "transparent"
-              border.width: selected ? 1 : 0
-              border.color: root.glassTileBorder
-
-              RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: Style.space(12)
-                anchors.rightMargin: Style.space(14)
-                spacing: Style.space(12)
-
-                Image {
-                  width: Style.space(32)
-                  height: Style.space(32)
-                  sourceSize: Qt.size(64, 64)
-                  source: root.appLibrary ? root.appLibrary.iconSource(listRow.modelData.icon) : ""
-                  fillMode: Image.PreserveAspectFit
-                  smooth: true
-                  mipmap: true
-                }
-
-                Text {
-                  textFormat: Text.PlainText
-                  text: root.appLibrary ? root.appLibrary.entryName(listRow.modelData) : ""
-                  color: root.themeFg
-                  font.family: root.uiFont
-                  font.pixelSize: Style.space(13.5)
-                  font.weight: listRow.selected ? Font.DemiBold : Font.Medium
-                  elide: Text.ElideRight
-                  Layout.fillWidth: true
-                }
-
-                Text {
-                  textFormat: Text.PlainText
-                  text: root.appLibrary ? root.appLibrary.version(listRow.modelData) : ""
-                  color: root.themeFg
-                  opacity: 0.45
-                  font.family: root.uiFont
-                  font.pixelSize: Style.space(11)
-                }
-              }
-
-              MouseArea {
-                id: listRowMa
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                onContainsMouseChanged: if (containsMouse && !root.menuEntry) root.selectedIndex = listRow.index
-                onClicked: function(event) {
-                  root.selectedIndex = listRow.index
-                  if (event.button === Qt.RightButton) {
-                    root.openMenu(listRow.modelData, listRow.mapToItem(panel.contentItem, event.x, event.y))
-                    return
-                  }
-                  if (root.menuEntry) { root.menuEntry = null; return }
-                  root.launch(listRow.index)
-                }
-              }
-            }
-          }
-
-          // Sleek macOS thin overlay scrollbar
+          // Subtle header hairline divider (inset matching macOS 26 Tahoe)
           Rectangle {
-            readonly property var scroller: root.listView ? list : grid
-            readonly property bool canScroll: scroller.contentHeight > scroller.height + 2
-            readonly property real ratio: canScroll ? Math.max(0.08, scroller.height / scroller.contentHeight) : 1
-            readonly property real progress: canScroll ? Math.max(0, Math.min(1, scroller.contentY / (scroller.contentHeight - scroller.height))) : 0
-
-            visible: canScroll
-            anchors.right: parent.right
-            anchors.rightMargin: 2
-            y: Math.round(progress * (parent.height - height))
-            width: Style.space(5)
-            height: Math.round(parent.height * ratio)
-            radius: width / 2
-            color: root.isDark ? Qt.rgba(1, 1, 1, 0.24) : Qt.rgba(0, 0, 0, 0.22)
-            opacity: scroller.moving ? 0.9 : 0.35
-
-            Behavior on opacity { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
+            Layout.fillWidth: true
+            Layout.leftMargin: root.sideInset
+            Layout.rightMargin: root.sideInset
+            Layout.preferredHeight: 1
+            color: root.glassInnerHairline
           }
 
-          Text {
-            anchors.centerIn: parent
-            visible: root.apps.length === 0
-            textFormat: Text.PlainText
-            text: root.filterText ? Commons.I18n.t("dock.noAppsMatch").arg(root.filterText) : "No apps in this category"
-            color: root.themeFg
-            opacity: 0.58
-            font.family: root.uiFont
-            font.pixelSize: Style.space(15)
+          // ── 2. Flat, Borderless Scrollable Glass Category Pills ──────────
+          Item {
+            Layout.fillWidth: true
+            Layout.preferredHeight: root.categoryRowHeight
+
+            Flickable {
+              id: catFlick
+              anchors.fill: parent
+              anchors.leftMargin: root.sideInset
+              anchors.rightMargin: root.sideInset
+              contentWidth: catRow.implicitWidth
+              contentHeight: height
+              clip: true
+              flickableDirection: Flickable.HorizontalFlick
+              boundsBehavior: Flickable.StopAtBounds
+
+              Row {
+                id: catRow
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Style.space(7)
+
+                Repeater {
+                  model: root.categoryTabs
+                  delegate: Rectangle {
+                    id: catPill
+                    required property var modelData
+                    readonly property bool active: root.activeCategory === modelData.id
+
+                    height: Style.space(26)
+                    width: catLbl.implicitWidth + Style.space(22)
+                    radius: height / 2
+                    color: active ? root.glassPillActive : (catMa.containsMouse ? root.glassPillHover : root.glassPillInactive)
+                    border.width: 0
+
+                    Behavior on color { ColorAnimation { duration: 110 } }
+
+                    Text {
+                      id: catLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: catPill.modelData.label
+                      color: root.primaryText
+                      opacity: catPill.active ? 0.98 : (catMa.containsMouse ? 0.92 : 0.78)
+                      font.family: root.uiFont
+                      font.pixelSize: Style.space(12)
+                      font.weight: catPill.active ? Font.DemiBold : Font.Medium
+                      renderType: Text.NativeRendering
+                    }
+
+                    MouseArea {
+                      id: catMa
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.toggleCategory(catPill.modelData.id)
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          // ── 3. Main Content Area (Grid Mode or List Mode) ────────────────
+          Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.bottomMargin: Style.space(12)
+
+            // Grid Mode (with macOS 26 Tahoe top 5-app Suggestions header + hairline divider)
+            GridView {
+              id: grid
+              visible: !root.listView
+              objectName: "appGrid"
+
+              anchors.top: parent.top
+              anchors.bottom: parent.bottom
+              anchors.horizontalCenter: parent.horizontalCenter
+              width: root.gridWidth
+              cellWidth: root.cellWidth
+              cellHeight: root.cellHeight
+              model: root.apps
+              clip: true
+              boundsBehavior: Flickable.StopAtBounds
+
+              header: Item {
+                width: grid.width
+                height: root.showSuggestions ? (root.cellHeight + Style.space(17)) : 0
+                visible: root.showSuggestions
+
+                Row {
+                  id: suggestGridRow
+                  anchors.top: parent.top
+                  anchors.left: parent.left
+                  spacing: 0
+
+                  Repeater {
+                    model: root.showSuggestions ? root.suggestedApps : []
+                    delegate: AppGridTile {
+                      required property int index
+                      required property var modelData
+                      tileEntry: modelData
+                      navIndex: index
+                      width: root.cellWidth
+                      height: root.cellHeight
+                    }
+                  }
+                }
+
+                // Exact Tahoe horizontal hairline separating top Suggestions row from A–Z grid
+                Rectangle {
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.leftMargin: -root.sideInset
+                  anchors.rightMargin: -root.sideInset
+                  anchors.bottom: parent.bottom
+                  anchors.bottomMargin: Style.space(8)
+                  height: 1
+                  color: root.glassInnerHairline
+                }
+              }
+
+              delegate: AppGridTile {
+                required property int index
+                required property var modelData
+                tileEntry: modelData
+                navIndex: root.suggestionOffset + index
+                width: grid.cellWidth
+                height: grid.cellHeight
+              }
+            }
+
+            // List Mode (exact macOS 26 Tahoe spacious List View with top Suggestions + hairline)
+            ListView {
+              id: list
+              visible: root.listView
+              anchors.fill: parent
+              anchors.leftMargin: root.sideInset - Style.space(6)
+              anchors.rightMargin: root.sideInset - Style.space(6)
+              model: root.apps
+              clip: true
+              spacing: Style.space(3)
+              boundsBehavior: Flickable.StopAtBounds
+
+              header: Item {
+                width: list.width
+                height: root.showSuggestions ? (root.suggestedApps.length * Style.space(45) + Style.space(14)) : 0
+                visible: root.showSuggestions
+
+                Column {
+                  id: suggestListCol
+                  anchors.top: parent.top
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  spacing: Style.space(3)
+
+                  Repeater {
+                    model: root.showSuggestions ? root.suggestedApps : []
+                    delegate: AppListRow {
+                      required property int index
+                      required property var modelData
+                      rowEntry: modelData
+                      navIndex: index
+                      width: suggestListCol.width
+                    }
+                  }
+                }
+
+                Rectangle {
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.leftMargin: Style.space(6)
+                  anchors.rightMargin: Style.space(6)
+                  anchors.bottom: parent.bottom
+                  anchors.bottomMargin: Style.space(7)
+                  height: 1
+                  color: root.glassInnerHairline
+                }
+              }
+
+              delegate: AppListRow {
+                required property int index
+                required property var modelData
+                rowEntry: modelData
+                navIndex: root.suggestionOffset + index
+                width: list.width
+              }
+            }
+
+            // Subtle macOS Tahoe overlay scrollbar
+            Rectangle {
+              readonly property var scroller: root.listView ? list : grid
+              readonly property bool canScroll: scroller.contentHeight > scroller.height + 2
+              readonly property real ratio: canScroll ? Math.max(0.08, scroller.height / scroller.contentHeight) : 1
+              readonly property real progress: canScroll ? Math.max(0, Math.min(1, scroller.contentY / (scroller.contentHeight - scroller.height))) : 0
+
+              visible: canScroll
+              anchors.right: parent.right
+              anchors.rightMargin: Style.space(5)
+              y: Math.round(progress * (parent.height - height))
+              width: Style.space(4)
+              height: Math.round(parent.height * ratio)
+              radius: width / 2
+              color: root.isDark ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(0, 0, 0, 0.24)
+              opacity: scroller.moving ? 0.90 : 0.32
+
+              Behavior on opacity { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
+            }
+
+            Text {
+              anchors.centerIn: parent
+              visible: root.totalNavItems === 0
+              textFormat: Text.PlainText
+              text: root.filterText ? Commons.I18n.t("dock.noAppsMatch").arg(root.filterText) : "No apps in this category"
+              color: root.primaryText
+              opacity: 0.56
+              font.family: root.uiFont
+              font.pixelSize: Style.space(14.5)
+            }
+          }
+        }
+
+        // ── macOS 26 Tahoe "•••" View Options Popover Menu ──────────────────
+        Rectangle {
+          id: viewPopover
+          visible: root.viewMenuOpen && !root.dragging
+          z: 15
+          anchors.top: parent.top
+          anchors.topMargin: root.headerBarHeight - Style.space(4)
+          anchors.right: parent.right
+          anchors.rightMargin: root.sideInset - Style.space(4)
+          width: Style.space(148)
+          height: viewMenuCol.implicitHeight + Style.space(12)
+          radius: Style.space(12)
+          color: root.glassPopoverFill
+          border.width: 1
+          border.color: root.glassOuterRim
+
+          MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+          }
+
+          Column {
+            id: viewMenuCol
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: Style.space(6)
+            spacing: Style.space(2)
+
+            ViewMenuItem {
+              label: "Grid"
+              shortcutText: "⌃1"
+              checked: !root.listView
+              onTriggered: {
+                root.listView = false
+                root.viewMenuOpen = false
+                searchInput.forceActiveFocus()
+              }
+            }
+
+            ViewMenuItem {
+              label: "List"
+              shortcutText: "⌃2"
+              checked: root.listView
+              onTriggered: {
+                root.listView = true
+                root.viewMenuOpen = false
+                searchInput.forceActiveFocus()
+              }
+            }
           }
         }
       }
@@ -969,9 +989,9 @@ Item {
         : Math.min(root.menuPoint.x, panel.width - width - Style.gapsOut)
       y: Math.min(root.menuPoint.y, panel.height - height - Style.gapsOut)
       radius: Style.space(12)
-      color: root.glassMenuFill
+      color: root.glassPopoverFill
       border.width: 1
-      border.color: root.glassTileBorder
+      border.color: root.glassOuterRim
 
       MouseArea {
         anchors.fill: parent
@@ -1014,6 +1034,252 @@ Item {
     }
   }
 
+  // Reusable macOS 26 Tahoe Grid App Tile
+  component AppGridTile: Item {
+    id: tile
+
+    property var tileEntry: null
+    property int navIndex: 0
+    readonly property bool isFocused: root.keyboardNavActive && navIndex === root.selectedIndex
+    readonly property bool showHighlight: isFocused || tileMouse.containsMouse
+
+    Rectangle {
+      anchors.fill: parent
+      anchors.margins: Style.space(3)
+      radius: Style.space(15)
+      color: tile.isFocused ? root.glassTileSelected : (tileMouse.containsMouse ? root.glassTileHover : "transparent")
+      border.width: tile.isFocused ? 1 : 0
+      border.color: root.glassTileBorder
+    }
+
+    Column {
+      anchors.centerIn: parent
+      width: parent.width - root.cellPadding * 2
+      spacing: Style.space(6)
+
+      Image {
+        id: tileIcon
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: root.iconSize
+        height: root.iconSize
+        sourceSize: Qt.size(root.iconSize * 2, root.iconSize * 2)
+        source: tile.tileEntry && root.appLibrary ? root.appLibrary.iconSource(tile.tileEntry.icon) : ""
+        fillMode: Image.PreserveAspectFit
+        smooth: true
+        mipmap: true
+        scale: tileMouse.pressed ? 0.93 : (tileMouse.containsMouse ? 1.04 : 1.0)
+        Behavior on scale { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
+      }
+
+      Text {
+        width: parent.width
+        horizontalAlignment: Text.AlignHCenter
+        textFormat: Text.PlainText
+        text: tile.tileEntry && root.appLibrary ? root.appLibrary.entryName(tile.tileEntry) : ""
+        color: root.primaryText
+        opacity: tile.showHighlight ? 1.0 : 0.90
+        font.family: root.uiFont
+        font.pixelSize: Style.space(12)
+        font.weight: tile.isFocused ? Font.Medium : Font.Normal
+        maximumLineCount: 1
+        elide: Text.ElideRight
+        renderType: Text.NativeRendering
+      }
+    }
+
+    MouseArea {
+      id: tileMouse
+
+      property bool moved: false
+      property real pressX: 0
+      property real pressY: 0
+
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      acceptedButtons: Qt.LeftButton | Qt.RightButton
+
+      onEntered: {
+        if (!root.menuEntry && !root.viewMenuOpen) root.selectedIndex = tile.navIndex
+      }
+
+      onPressed: function(event) {
+        if (event.button === Qt.RightButton) {
+          root.selectedIndex = tile.navIndex
+          root.openMenu(tile.tileEntry, tileMouse.mapToItem(panel.contentItem, event.x, event.y))
+          return
+        }
+        moved = false
+        pressX = event.x
+        pressY = event.y
+      }
+
+      onPositionChanged: function(event) {
+        if (!(event.buttons & Qt.LeftButton)) return
+        if (!moved) {
+          var dx = event.x - pressX
+          var dy = event.y - pressY
+          if (dx * dx + dy * dy < Style.space(10) * Style.space(10)) return
+          moved = true
+        }
+        if (root.dock && tile.tileEntry) root.dragTo(tile.tileEntry, tileMouse.mapToItem(panel.contentItem, event.x, event.y))
+      }
+
+      onReleased: function(event) {
+        if (event.button !== Qt.LeftButton) return
+        if (root.dragging) {
+          root.dropDrag()
+          return
+        }
+        if (moved) return
+        if (root.menuEntry) { root.menuEntry = null; return }
+        if (root.viewMenuOpen) { root.viewMenuOpen = false; return }
+        root.launch(tile.navIndex)
+      }
+
+      onCanceled: {
+        if (root.dragging) root.dropDrag()
+      }
+    }
+  }
+
+  // Reusable macOS 26 Tahoe List Row (spacious ~42px row, crisp 28px icon)
+  component AppListRow: Rectangle {
+    id: listRow
+
+    property var rowEntry: null
+    property int navIndex: 0
+    readonly property bool isFocused: root.keyboardNavActive && navIndex === root.selectedIndex
+
+    height: Style.space(42)
+    radius: Style.space(10)
+    color: isFocused ? root.glassTileSelected : (listRowMa.containsMouse ? root.glassTileHover : "transparent")
+    border.width: isFocused ? 1 : 0
+    border.color: root.glassTileBorder
+
+    RowLayout {
+      anchors.fill: parent
+      anchors.leftMargin: Style.space(10)
+      anchors.rightMargin: Style.space(12)
+      spacing: Style.space(12)
+
+      Image {
+        Layout.preferredWidth: Style.space(28)
+        Layout.preferredHeight: Style.space(28)
+        Layout.maximumWidth: Style.space(28)
+        Layout.maximumHeight: Style.space(28)
+        Layout.alignment: Qt.AlignVCenter
+        sourceSize: Qt.size(56, 56)
+        source: listRow.rowEntry && root.appLibrary ? root.appLibrary.iconSource(listRow.rowEntry.icon) : ""
+        fillMode: Image.PreserveAspectFit
+        smooth: true
+        mipmap: true
+      }
+
+      Text {
+        textFormat: Text.PlainText
+        text: listRow.rowEntry && root.appLibrary ? root.appLibrary.entryName(listRow.rowEntry) : ""
+        color: root.primaryText
+        font.family: root.uiFont
+        font.pixelSize: Style.space(13.5)
+        font.weight: listRow.isFocused ? Font.DemiBold : Font.Medium
+        elide: Text.ElideRight
+        Layout.fillWidth: true
+        renderType: Text.NativeRendering
+      }
+
+      Text {
+        textFormat: Text.PlainText
+        text: listRow.rowEntry && root.appLibrary ? root.appLibrary.version(listRow.rowEntry) : ""
+        color: root.primaryText
+        opacity: 0.44
+        font.family: root.uiFont
+        font.pixelSize: Style.space(11.5)
+        renderType: Text.NativeRendering
+      }
+    }
+
+    MouseArea {
+      id: listRowMa
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      acceptedButtons: Qt.LeftButton | Qt.RightButton
+      onEntered: if (!root.menuEntry && !root.viewMenuOpen) root.selectedIndex = listRow.navIndex
+      onClicked: function(event) {
+        root.selectedIndex = listRow.navIndex
+        if (event.button === Qt.RightButton) {
+          root.openMenu(listRow.rowEntry, listRow.mapToItem(panel.contentItem, event.x, event.y))
+          return
+        }
+        if (root.menuEntry) { root.menuEntry = null; return }
+        if (root.viewMenuOpen) { root.viewMenuOpen = false; return }
+        root.launch(listRow.navIndex)
+      }
+    }
+  }
+
+  // Tahoe "•••" Popover Menu Row
+  component ViewMenuItem: Rectangle {
+    id: vRow
+
+    property string label: ""
+    property string shortcutText: ""
+    property bool checked: false
+    signal triggered()
+
+    width: parent ? parent.width : 0
+    height: Style.space(28)
+    radius: Style.space(7)
+    color: vRowMa.containsMouse ? root.appleBlue : "transparent"
+
+    Image {
+      visible: vRow.checked
+      anchors.left: parent.left
+      anchors.leftMargin: Style.space(8)
+      anchors.verticalCenter: parent.verticalCenter
+      width: Style.space(12)
+      height: Style.space(12)
+      sourceSize: Qt.size(32, 32)
+      source: root.sfDir + "checkmark.svg"
+      fillMode: Image.PreserveAspectFit
+      opacity: vRowMa.containsMouse ? 1.0 : 0.88
+      smooth: true
+    }
+
+    Text {
+      anchors.left: parent.left
+      anchors.leftMargin: Style.space(26)
+      anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: vRow.label
+      color: vRowMa.containsMouse ? "#FFFFFF" : root.primaryText
+      font.family: root.uiFont
+      font.pixelSize: Style.space(12.5)
+      font.weight: Font.Medium
+    }
+
+    Text {
+      anchors.right: parent.right
+      anchors.rightMargin: Style.space(10)
+      anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: vRow.shortcutText
+      color: vRowMa.containsMouse ? Qt.rgba(1, 1, 1, 0.85) : root.primaryText
+      opacity: vRowMa.containsMouse ? 1.0 : 0.45
+      font.family: root.uiFont
+      font.pixelSize: Style.space(11)
+    }
+
+    MouseArea {
+      id: vRowMa
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: vRow.triggered()
+    }
+  }
+
   component MenuRow: Rectangle {
     id: row
 
@@ -1031,7 +1297,7 @@ Item {
       anchors.leftMargin: Style.space(10)
       textFormat: Text.PlainText
       text: row.text
-      color: rowMouse.containsMouse ? "#FFFFFF" : root.themeFg
+      color: rowMouse.containsMouse ? "#FFFFFF" : root.primaryText
       font.family: root.uiFont
       font.pixelSize: Style.space(12.5)
     }

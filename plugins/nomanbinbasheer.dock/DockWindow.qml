@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Wayland
@@ -73,7 +74,8 @@ PanelWindow {
   readonly property bool autohide: !!dock && (dock.visibility === "hidden" || fullscreenMode === 1 || (dock.visibility === "first-app" && occupied))
   property bool revealed: false
   readonly property bool menuOpen: menuItem !== null || settingsMenu
-  readonly property bool tucked: autohide && !(revealed || menuOpen || dragging || movingDock || holdOpen || insertIndex >= 0)
+  property bool holdBounce: false
+  readonly property bool tucked: autohide && !(revealed || menuOpen || dragging || movingDock || holdOpen || holdBounce || insertIndex >= 0)
   readonly property bool contentShown: shown && !tucked
 
   // Lush macOS Dock geometry
@@ -150,6 +152,61 @@ PanelWindow {
     holdTimer.restart()
   }
 
+  function holdForBounce() {
+    window.holdBounce = true
+    bounceHoldTimer.restart()
+  }
+
+  Timer {
+    id: bounceHoldTimer
+    interval: Style.duration(520)
+    onTriggered: {
+      window.holdBounce = false
+      if (window.autohide) hideTimer.restart()
+    }
+  }
+
+  Timer {
+    id: slotAnchorSyncTimer
+    interval: 350
+    repeat: false
+    onTriggered: window.writeSlotAnchors()
+  }
+
+  function writeSlotAnchors() {
+    if (!window.dock || !window.screen || !body || body.width <= 0) return
+    var mon = window.monitor
+    var monX = (mon && mon.lastIpcObject && mon.lastIpcObject.x !== undefined) ? mon.lastIpcObject.x : 0
+    var monY = (mon && mon.lastIpcObject && mon.lastIpcObject.y !== undefined) ? mon.lastIpcObject.y : 0
+    var at = window.origin()
+    // Always compute resting (untucked) Dock icon positions so minimize targets stay accurate while auto-hidden.
+    var restBodyX = window.position === "left" ? 0
+      : window.position === "right" ? window.width - body.width
+      : Math.round((window.width - body.width) / 2)
+    var restBodyY = window.position === "top" ? 0
+      : window.position === "bottom" ? window.height - body.height
+      : Math.round((window.height - body.height) / 2)
+    var map = {}
+    map["_default"] = {
+      x: Math.round(monX + at.x + restBodyX + body.width / 2),
+      y: Math.round(monY + at.y + restBodyY + body.height / 2)
+    }
+    for (var i = 0; i < appRepeater.count; i++) {
+      var item = appRepeater.itemAt(i)
+      if (!item || !item.key) continue
+      var pt = item.mapToItem(body, item.width / 2, item.height / 2)
+      map[String(item.key)] = {
+        x: Math.round(monX + at.x + restBodyX + pt.x),
+        y: Math.round(monY + at.y + restBodyY + pt.y)
+      }
+    }
+    Util.execArgv([
+      "python3", "-c",
+      "import os,sys; p=f'/tmp/omarchy-dock-slots-{os.getuid()}.json'; t=f'{p}.{os.getpid()}.tmp'; open(t,'w').write(sys.argv[1]); os.replace(t,p)",
+      JSON.stringify(map)
+    ])
+  }
+
   property bool moveRequested: false
 
   function moveTo(edge) {
@@ -158,7 +215,11 @@ PanelWindow {
     Util.execDetached("omarchy-dock position " + edge)
   }
 
+  onWidthChanged: slotAnchorSyncTimer.restart()
+  onHeightChanged: slotAnchorSyncTimer.restart()
+  onContentShownChanged: slotAnchorSyncTimer.restart()
   onPositionChanged: {
+    slotAnchorSyncTimer.restart()
     if (!window.moveRequested) return
     window.moveRequested = false
     window.holdOpenBriefly()
@@ -242,7 +303,10 @@ PanelWindow {
     window.tooltipActive = false
     window.revealed = false
   }
-  Component.onCompleted: if (dock) dock.readMode(workspaceId)
+  Component.onCompleted: {
+    if (dock) dock.readMode(workspaceId)
+    slotAnchorSyncTimer.restart()
+  }
 
   function openMenu(item, slot) {
     window.tooltipActive = false
@@ -530,9 +594,9 @@ PanelWindow {
       id: tuckMotion
       target: body
       property: "tuck"
-      duration: Style.duration(tuckMotion.to > 0 ? 170 : 220)
-      easing.type: Easing.Bezier
-      easing.bezierCurve: Style.easeOut
+      duration: Style.duration(tuckMotion.to > 0 ? 210 : 250)
+      easing.type: Easing.BezierSpline
+      easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
     }
 
     x: window.position === "left" ? -tuck
@@ -583,6 +647,7 @@ PanelWindow {
       Repeater {
         id: appRepeater
         model: window.dock ? window.dock.itemModel : null
+        onCountChanged: slotAnchorSyncTimer.restart()
 
         delegate: AppSlot {}
       }
@@ -687,7 +752,8 @@ PanelWindow {
 
     // Authentic macOS Tahoe Liquid Glass Apps / Launchpad Squircle Icon
     Rectangle {
-      readonly property real iconScale: appsSlot.pressed ? 0.94 : appsSlot.mag
+      id: appsIconCard
+      readonly property real iconScale: appsSlot.mag
       readonly property real lift: (iconScale - 1.0) * Style.space(18)
 
       x: window.leftInset + window.iconInset + (window.position === "left" ? lift : window.position === "right" ? -lift : 0)
@@ -697,6 +763,11 @@ PanelWindow {
       radius: Math.round(window.iconSize * 0.24)
       scale: iconScale
       transformOrigin: window.popOrigin
+      layer.enabled: true
+      layer.effect: MultiEffect {
+        brightness: appsSlot.pressed ? -0.32 : 0.0
+        Behavior on brightness { NumberAnimation { duration: Style.duration(appsSlot.pressed ? 55 : 110); easing.type: Easing.OutCubic } }
+      }
 
       border.width: 1
       border.color: window.isDark ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(0, 0, 0, 0.14)
@@ -755,6 +826,44 @@ PanelWindow {
     property point pressPoint
     property bool dragged: false
     property real bounceOffset: 0
+
+    function screenCenterPoint() {
+      var mon = window.monitor
+      var monX = (mon && mon.lastIpcObject && mon.lastIpcObject.x !== undefined) ? mon.lastIpcObject.x : 0
+      var monY = (mon && mon.lastIpcObject && mon.lastIpcObject.y !== undefined) ? mon.lastIpcObject.y : 0
+      var at = window.origin()
+      var pt = appSlot.mapToItem(window.contentItem, appSlot.width / 2, appSlot.height / 2)
+      return Qt.point(monX + at.x + pt.x, monY + at.y + pt.y)
+    }
+
+    function triggerLaunchBounce() {
+      if (Style.reduceMotion) return
+      restoreHopAnim.stop()
+      settleBounceAnim.stop()
+      bounceLoopPause.stop()
+      window.holdForBounce()
+      if (!launchBounceAnim.running) {
+        launchBounceAnim.restart()
+      }
+    }
+
+    function triggerRestoreHop() {
+      if (Style.reduceMotion) return
+      if (launchBounceAnim.running) return
+      window.holdForBounce()
+      restoreHopAnim.restart()
+    }
+
+    Connections {
+      target: window.dock
+      ignoreUnknownSignals: true
+      function onLaunchBounceRequested(bouncedKey) {
+        if (bouncedKey === appSlot.key) appSlot.triggerLaunchBounce()
+      }
+      function onRestoreHopRequested(hoppedKey) {
+        if (hoppedKey === appSlot.key) appSlot.triggerRestoreHop()
+      }
+    }
 
     onHoveredChanged: {
       if (hovered) window.showSlotTooltip(appSlot, appSlot.appLabel)
@@ -825,16 +934,22 @@ PanelWindow {
       }
       window.closeMenu()
       window.tooltipActive = false
+      var center = appSlot.screenCenterPoint()
       if (event.button === Qt.MiddleButton) window.dock.launch(appSlot.modelData)
-      else window.dock.activate(appSlot.modelData)
+      else window.dock.activate(appSlot.modelData, center.x, center.y)
     }
 
     AppIcon {
-      readonly property real iconScale: appSlot.lifted ? 1.24 : (appSlot.pressed ? 0.93 : appSlot.mag)
-      readonly property real lift: (iconScale - 1.0) * Style.space(18) + appSlot.bounceOffset
+      readonly property real iconScale: appSlot.lifted ? 1.24 : appSlot.mag
+      readonly property real magLift: (iconScale - 1.0) * Style.space(18)
+      property real smoothMagLift: magLift
+      Behavior on smoothMagLift { NumberAnimation { duration: Style.duration(115); easing.type: Easing.OutCubic } }
+      property real smoothSpread: appSlot.spread
+      Behavior on smoothSpread { NumberAnimation { duration: Style.duration(115); easing.type: Easing.OutCubic } }
+      readonly property real lift: smoothMagLift + appSlot.bounceOffset
 
-      x: window.leftInset + window.iconInset + (window.position === "left" ? lift : window.position === "right" ? -lift : appSlot.spread)
-      y: window.topInset + window.iconInset + (window.position === "bottom" ? -lift : window.position === "top" ? lift : appSlot.spread)
+      x: window.leftInset + window.iconInset + (window.position === "left" ? lift : window.position === "right" ? -lift : smoothSpread)
+      y: window.topInset + window.iconInset + (window.position === "bottom" ? -lift : window.position === "top" ? lift : smoothSpread)
       width: window.iconSize
       height: window.iconSize
       source: window.dock && appSlot.modelData ? window.dock.iconFor(appSlot.modelData) : ""
@@ -844,15 +959,21 @@ PanelWindow {
       }
       scale: iconScale
       transformOrigin: window.popOrigin
+      layer.enabled: true
+      layer.effect: MultiEffect {
+        brightness: appSlot.pressed ? -0.32 : 0.0
+        Behavior on brightness { NumberAnimation { duration: Style.duration(appSlot.pressed ? 55 : 110); easing.type: Easing.OutCubic } }
+      }
 
       Behavior on scale { NumberAnimation { duration: Style.duration(115); easing.type: Easing.OutCubic } }
-      Behavior on x { NumberAnimation { duration: Style.duration(115); easing.type: Easing.OutCubic } }
-      Behavior on y { NumberAnimation { duration: Style.duration(115); easing.type: Easing.OutCubic } }
     }
 
-    // Authentic macOS running indicator dot beneath running apps
+    // Authentic macOS running indicator dot beneath running apps (smooth bloom/fade)
     Rectangle {
-      visible: appSlot.isRunning && !appSlot.lifted
+      readonly property bool shownDot: appSlot.isRunning && !appSlot.lifted
+      visible: opacity > 0.01
+      opacity: shownDot ? 1.0 : 0.0
+      scale: shownDot ? 1.0 : 0.35
       width: Style.space(4.5)
       height: Style.space(4.5)
       radius: width / 2
@@ -867,16 +988,79 @@ PanelWindow {
         : window.position === "bottom"
           ? parent.height - window.gap - height - Style.space(2.5)
           : Math.round((parent.height - height) / 2) + appSlot.displayedShift
+
+      Behavior on opacity { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
+      Behavior on scale { NumberAnimation { duration: Style.duration(260); easing.type: Easing.OutBack; easing.overshoot: 1.35 } }
     }
 
+    // Authentic macOS parabolic gravity launch bounce (always finishes cleanly, never snaps mid-air)
     SequentialAnimation {
-      running: appSlot.launching && !Style.reduceMotion
-      loops: Animation.Infinite
-      onRunningChanged: if (!running) appSlot.bounceOffset = 0
+      id: launchBounceAnim
+      NumberAnimation {
+        target: appSlot; property: "bounceOffset"
+        from: 0; to: Style.space(26)
+        duration: Style.duration(205)
+        easing.type: Easing.OutQuad
+      }
+      PauseAnimation { duration: Style.duration(18) }
+      NumberAnimation {
+        target: appSlot; property: "bounceOffset"
+        from: Style.space(26); to: 0
+        duration: Style.duration(205)
+        easing.type: Easing.InQuad
+      }
+      onFinished: {
+        if (appSlot.launching && !Style.reduceMotion) {
+          bounceLoopPause.restart()
+        } else if (!Style.reduceMotion) {
+          settleBounceAnim.restart()
+        } else {
+          appSlot.bounceOffset = 0
+        }
+      }
+    }
 
-      NumberAnimation { target: appSlot; property: "bounceOffset"; from: 0; to: Style.space(14); duration: Style.duration(260); easing.type: Easing.OutQuad }
-      NumberAnimation { target: appSlot; property: "bounceOffset"; from: Style.space(14); to: 0; duration: Style.duration(260); easing.type: Easing.InQuad }
-      PauseAnimation { duration: Style.duration(140) }
+    // Gentle macOS damped landing rebound right as the app opens
+    SequentialAnimation {
+      id: settleBounceAnim
+      NumberAnimation {
+        target: appSlot; property: "bounceOffset"
+        from: 0; to: Style.space(7)
+        duration: Style.duration(95)
+        easing.type: Easing.OutQuad
+      }
+      NumberAnimation {
+        target: appSlot; property: "bounceOffset"
+        from: Style.space(7); to: 0
+        duration: Style.duration(95)
+        easing.type: Easing.InQuad
+      }
+    }
+
+    Timer {
+      id: bounceLoopPause
+      interval: Style.duration(95)
+      repeat: false
+      onTriggered: {
+        if (appSlot.launching && !Style.reduceMotion) launchBounceAnim.restart()
+      }
+    }
+
+    // Snappy single tactile hop when restoring a minimized window from the Dock
+    SequentialAnimation {
+      id: restoreHopAnim
+      NumberAnimation {
+        target: appSlot; property: "bounceOffset"
+        from: 0; to: Style.space(11)
+        duration: Style.duration(110)
+        easing.type: Easing.OutQuad
+      }
+      NumberAnimation {
+        target: appSlot; property: "bounceOffset"
+        from: Style.space(11); to: 0
+        duration: Style.duration(110)
+        easing.type: Easing.InQuad
+      }
     }
   }
 
@@ -1005,7 +1189,13 @@ PanelWindow {
     readonly property bool hasEntry: !!item && !!window.dock && !!window.dock.entryFor(item)
     readonly property bool running: !!item && item.windows.length > 0
 
-    visible: window.contentShown && (!!item || window.settingsMenu)
+    readonly property bool menuActive: window.contentShown && (!!item || window.settingsMenu)
+    visible: menuActive || opacity > 0.01
+    opacity: menuActive ? 1.0 : 0.0
+    scale: menuActive ? 1.0 : 0.96
+    transformOrigin: window.popOrigin
+    Behavior on opacity { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+    Behavior on scale { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
     width: Math.max(Style.space(156), menuColumn.implicitWidth) + Style.space(12)
     height: menuColumn.implicitHeight + Style.space(12)
     x: window.popupX(window.menuSlot, menu)

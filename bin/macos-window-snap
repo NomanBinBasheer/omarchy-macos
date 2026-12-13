@@ -25,6 +25,8 @@ import time
 MARGIN = 0
 GAP = 2
 STATE_FILE = f"/tmp/omarchy-macos-snap-{os.getuid()}.json"
+MINIMIZE_STATE_FILE = f"/tmp/omarchy-macos-minimized-{os.getuid()}.json"
+DOCK_SLOTS_FILE = f"/tmp/omarchy-dock-slots-{os.getuid()}.json"
 
 
 def hyprctl_json(*args):
@@ -61,12 +63,44 @@ def get_option_bool(name, default=False):
         return default
 
 
-INLINE_TRAFFIC_LIGHT_CLASSES = {"com.t3tools.T3Code"}
+INLINE_TRAFFIC_LIGHT_CLASSES = {"com.t3tools.T3Code", "tahoe-finder", "tahoe-finder-chooser"}
+CHROME_PREFS_BY_CLASS = {
+    "google-chrome": "~/.config/google-chrome/Default/Preferences",
+    "chromium": "~/.config/chromium/Default/Preferences",
+    "brave-browser": "~/.config/BraveSoftware/Brave-Browser/Default/Preferences",
+}
+CHROME_CSD_CACHE_FILE = f"/tmp/omarchy-chrome-csd-cache-{os.getuid()}.json"
+
+
+def chrome_uses_csd(cls, addr=None):
+    pref_path = CHROME_PREFS_BY_CLASS.get(cls)
+    if not pref_path:
+        return False
+    try:
+        with open(os.path.expanduser(pref_path), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not bool(data.get("browser", {}).get("custom_chrome_frame", True)):
+            return False
+    except Exception:
+        return False
+
+    # Consult per-window CSD cache so Chrome popups (SSD + hyprbars) keep bar_h=28.
+    if addr:
+        try:
+            with open(CHROME_CSD_CACHE_FILE, "r", encoding="utf-8") as f:
+                cache = json.load(f)
+            ent = cache.get(normalize_addr(addr))
+            if isinstance(ent, dict) and ent.get("pref") is True and "csd" in ent:
+                return bool(ent["csd"])
+        except Exception:
+            pass
+    return True
 
 
 def get_titlebar_height(client):
     """Return effective hyprbars height above client area for a floating window."""
-    if (client.get("class") or "") in INLINE_TRAFFIC_LIGHT_CLASSES:
+    cls = client.get("class") or ""
+    if cls in INLINE_TRAFFIC_LIGHT_CLASSES or chrome_uses_csd(cls, client.get("address")):
         return 0
     if not get_option_bool("plugin:hyprbars:enabled", False):
         return 0
@@ -93,22 +127,204 @@ def get_usable_area(monitor):
     }
 
 
-def load_state():
+def load_json_file(path):
     try:
-        with open(STATE_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
     except Exception:
         return {}
 
 
-def save_state(state):
-    tmp = f"{STATE_FILE}.{os.getpid()}.tmp"
+def save_json_file(path, data):
+    tmp = f"{path}.{os.getpid()}.tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(state, f)
-        os.replace(tmp, STATE_FILE)
+            json.dump(data, f)
+        os.replace(tmp, path)
     except Exception:
         pass
+
+
+def load_state():
+    return load_json_file(STATE_FILE)
+
+
+def save_state(state):
+    save_json_file(STATE_FILE, state)
+
+
+def resolve_dock_anchor(client, area, explicit_x=None, explicit_y=None):
+    """Return screen (x, y) anchor of the window's Dock icon (or bottom-center fallback)."""
+    if explicit_x is not None and explicit_y is not None:
+        return (int(round(explicit_x)), int(round(explicit_y)))
+
+    slots = load_json_file(DOCK_SLOTS_FILE)
+    cls = (client.get("class") or "").lower()
+    init_cls = (client.get("initialClass") or "").lower()
+    aliases = [cls, init_cls]
+    if cls in ("tahoe-finder", "tahoe-finder-chooser"):
+        aliases.extend(["folio", "finder", "files"])
+    elif cls in ("foot", "footclient", "alacritty", "kitty", "com.mitchellh.ghostty"):
+        aliases.extend(["terminal", "xdg-terminal-exec", cls])
+
+    for key, pos in slots.items():
+        if key.startswith("_") or not isinstance(pos, dict):
+            continue
+        kl = key.lower()
+        for a in aliases:
+            if a and (kl == a or a in kl or kl in a):
+                if "x" in pos and "y" in pos:
+                    return (int(round(pos["x"])), int(round(pos["y"])))
+
+    default_pos = slots.get("_default")
+    if isinstance(default_pos, dict) and "x" in default_pos and "y" in default_pos:
+        return (int(round(default_pos["x"])), int(round(default_pos["y"])))
+
+    return (area["x"] + area["w"] // 2, area["y"] + area["h"] - 28)
+
+
+def do_minimize(client, area, explicit_x=None, explicit_y=None):
+    """macOS Scale-to-Dock minimize: glide & shrink smoothly into Dock icon, then park."""
+    ws = client.get("workspace") or {}
+    ws_id = ws.get("id")
+    if not isinstance(ws_id, int) or ws_id < 1:
+        return
+
+    try:
+        vis = subprocess.check_output(["omarchy-dock", "visibility"], text=True).strip()
+        if vis == "off":
+            return
+    except Exception:
+        pass
+
+    addr = client["address"]
+    addr_key = addr.lower()
+    sel = f"address:{addr}"
+    at = client.get("at") or [area["x"] + 80, area["y"] + 80]
+    sz = client.get("size") or [800, 560]
+    orig_x, orig_y = int(at[0]), int(at[1])
+    orig_w, orig_h = max(200, int(sz[0])), max(150, int(sz[1]))
+    was_floating = bool(client.get("floating", False))
+    was_fullscreen = int(client.get("fullscreen", 0))
+
+    dock_x, dock_y = resolve_dock_anchor(client, area, explicit_x, explicit_y)
+
+    # Save exact pre-minimize geometry so restore returns to the exact pixel frame.
+    min_state = load_json_file(MINIMIZE_STATE_FILE)
+    min_state[addr_key] = {
+        "x": orig_x,
+        "y": orig_y,
+        "w": orig_w,
+        "h": orig_h,
+        "ws_id": ws_id,
+        "floating": was_floating,
+        "dock_x": dock_x,
+        "dock_y": dock_y,
+    }
+    save_json_file(MINIMIZE_STATE_FILE, min_state)
+
+    # Tag source workspace (compatible with Omarchy dock & stock helpers).
+    tag_cmds = []
+    for t in client.get("tags") or []:
+        t_clean = t.rstrip("*")
+        if t_clean.startswith("omarchy-minimized-from-") and t_clean != f"omarchy-minimized-from-{ws_id}":
+            tag_cmds.append(f'hl.dispatch(hl.dsp.window.tag({{ tag = "-{t_clean}", window = "{sel}" }}))')
+    tag_cmds.append(f'hl.dispatch(hl.dsp.window.tag({{ tag = "+omarchy-minimized-from-{ws_id}", window = "{sel}" }}))')
+    hyprctl_eval("\n".join(tag_cmds))
+
+    try:
+        # Animate floating non-fullscreen windows smoothly down into the Dock icon (macOS Scale Effect).
+        if was_floating and was_fullscreen == 0:
+            mini_w, mini_h = 220, 140
+            target_x = max(area["x"], min(area["x"] + area["w"] - mini_w, dock_x - mini_w // 2))
+            target_y = max(area["y"], dock_y - mini_h + 24)
+            hyprctl_eval("\n".join([
+                f'hl.dispatch(hl.dsp.window.resize({{ x = {mini_w}, y = {mini_h}, relative = false, window = "{sel}" }}))',
+                f'hl.dispatch(hl.dsp.window.move({{ x = {target_x}, y = {target_y}, relative = false, window = "{sel}" }}))',
+            ]))
+            time.sleep(0.24)
+
+        # Silently park onto special:minimized and restore logical geometry while hidden.
+        hyprctl_eval("\n".join([
+            f'hl.dispatch(hl.dsp.window.set_prop({{ prop = "no_anim", value = "1", window = "{sel}" }}))',
+            f'hl.dispatch(hl.dsp.window.move({{ workspace = "special:minimized", follow = false, window = "{sel}" }}))',
+            f'hl.dispatch(hl.dsp.focus({{ workspace = "{ws_id}" }}))',
+        ]))
+        time.sleep(0.03)
+        if was_floating and was_fullscreen == 0:
+            hyprctl_eval("\n".join([
+                f'hl.dispatch(hl.dsp.window.resize({{ x = {orig_w}, y = {orig_h}, relative = false, window = "{sel}" }}))',
+                f'hl.dispatch(hl.dsp.window.move({{ x = {orig_x}, y = {orig_y}, relative = false, window = "{sel}" }}))',
+            ]))
+            time.sleep(0.025)
+    finally:
+        hyprctl_eval(f'hl.dispatch(hl.dsp.window.set_prop({{ prop = "no_anim", value = "unset", window = "{sel}" }}))')
+
+
+def do_unminimize(client, area, explicit_x=None, explicit_y=None):
+    """macOS Scale-from-Dock restore: emerge smoothly upward out of the exact Dock icon."""
+    addr = client["address"]
+    addr_key = addr.lower()
+    sel = f"address:{addr}"
+
+    active_ws = hyprctl_json("activeworkspace")
+    ws_id = active_ws.get("id")
+    if not isinstance(ws_id, int) or ws_id < 1:
+        return
+
+    min_state = load_json_file(MINIMIZE_STATE_FILE)
+    saved = min_state.pop(addr_key, None)
+    if saved is not None:
+        save_json_file(MINIMIZE_STATE_FILE, min_state)
+
+    at = client.get("at") or [area["x"] + 80, area["y"] + 80]
+    sz = client.get("size") or [800, 560]
+    target_x = int(saved["x"]) if saved and "x" in saved else int(at[0])
+    target_y = int(saved["y"]) if saved and "y" in saved else int(at[1])
+    target_w = max(240, int(saved["w"])) if saved and "w" in saved else max(240, int(sz[0]))
+    target_h = max(180, int(saved["h"])) if saved and "h" in saved else max(180, int(sz[1]))
+    was_floating = bool(saved.get("floating", client.get("floating", False))) if saved else bool(client.get("floating", False))
+
+    dock_x, dock_y = resolve_dock_anchor(
+        client,
+        area,
+        explicit_x if explicit_x is not None else (saved.get("dock_x") if saved else None),
+        explicit_y if explicit_y is not None else (saved.get("dock_y") if saved else None),
+    )
+
+    try:
+        if was_floating:
+            mini_w, mini_h = 220, 140
+            start_x = max(area["x"], min(area["x"] + area["w"] - mini_w, dock_x - mini_w // 2))
+            start_y = max(area["y"], dock_y - mini_h + 24)
+
+            # Place silently at the Dock icon position first (compact, no_anim=1).
+            hyprctl_eval("\n".join([
+                f'hl.dispatch(hl.dsp.window.set_prop({{ prop = "no_anim", value = "1", window = "{sel}" }}))',
+                f'hl.dispatch(hl.dsp.window.resize({{ x = {mini_w}, y = {mini_h}, relative = false, window = "{sel}" }}))',
+                f'hl.dispatch(hl.dsp.window.move({{ x = {start_x}, y = {start_y}, relative = false, window = "{sel}" }}))',
+                f'hl.dispatch(hl.dsp.window.move({{ workspace = "{ws_id}", window = "{sel}" }}))',
+                f'hl.dispatch(hl.dsp.focus({{ window = "{sel}" }}))',
+                f'hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = "{sel}" }}))',
+            ]))
+            time.sleep(0.03)
+            # Re-enable spring animations and glide + expand smoothly up into the saved frame!
+            hyprctl_eval("\n".join([
+                f'hl.dispatch(hl.dsp.window.set_prop({{ prop = "no_anim", value = "unset", window = "{sel}" }}))',
+                f'hl.dispatch(hl.dsp.window.resize({{ x = {target_w}, y = {target_h}, relative = false, window = "{sel}" }}))',
+                f'hl.dispatch(hl.dsp.window.move({{ x = {target_x}, y = {target_y}, relative = false, window = "{sel}" }}))',
+            ]))
+        else:
+            hyprctl_eval("\n".join([
+                f'hl.dispatch(hl.dsp.window.move({{ workspace = "{ws_id}", window = "{sel}" }}))',
+                f'hl.dispatch(hl.dsp.focus({{ window = "{sel}" }}))',
+                f'hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = "{sel}" }}))',
+            ]))
+    finally:
+        # Safety guarantee: never leave no_anim stuck.
+        time.sleep(0.025)
+        hyprctl_eval(f'hl.dispatch(hl.dsp.window.set_prop({{ prop = "no_anim", value = "unset", window = "{sel}" }}))')
 
 
 def normalize_addr(addr):
@@ -226,7 +442,7 @@ def apply_rect(client, rect, raise_window=True):
     ]
     if raise_window:
         move_cmds.append(f'hl.dispatch(hl.dsp.focus({{ window = "{sel}" }}))')
-        move_cmds.append("hl.dispatch(hl.dsp.window.bring_to_top())")
+        move_cmds.append(f'hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = "{sel}" }}))')
     hyprctl_eval("\n".join(move_cmds))
 
 
@@ -346,6 +562,18 @@ def main():
 
     if action == "center":
         apply_rect(client, compute_center_rect(area, bar_h, border))
+        return
+
+    if action == "minimize":
+        explicit_x = float(sys.argv[3]) if len(sys.argv) > 4 else None
+        explicit_y = float(sys.argv[4]) if len(sys.argv) > 4 else None
+        do_minimize(client, area, explicit_x, explicit_y)
+        return
+
+    if action == "unminimize":
+        explicit_x = float(sys.argv[3]) if len(sys.argv) > 4 else None
+        explicit_y = float(sys.argv[4]) if len(sys.argv) > 4 else None
+        do_unminimize(client, area, explicit_x, explicit_y)
         return
 
     if action == "restore":

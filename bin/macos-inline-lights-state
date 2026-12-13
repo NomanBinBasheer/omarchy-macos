@@ -1,20 +1,206 @@
 #!/usr/bin/env python3
 """
-Compute visible inline macOS traffic-light positions for apps that reserve
-hiddenInset space inside their own topbar (currently T3 Code).
-Handles multi-monitor offsets, special workspaces, and floating z-order occlusion.
+Compute visible macOS traffic-light positions uniformly across ALL windows:
+  - T3 Code (com.t3tools.T3Code): inline inside its 52px top-left header (x+16, y+20).
+  - Every other floating window with an active hyprbars titlebar: centered
+    vertically on the left of its 28px titlebar (x+12, y - bar_h + (bar_h - 12)//2).
+
+Handles multi-monitor offsets, special workspaces, PIP/overlay exclusions,
+and z-order occlusion so background windows never bleed through foreground ones.
 """
 
 import json
+import os
+import re
 import subprocess
+import time
 
-TARGET_CLASSES = {"com.t3tools.T3Code"}
-# Matches T3 Code Electron macOS coordinates:
-# WORKSPACE_TOPBAR_HEIGHT = 52, trafficLightPosition = { x: 16, y: 20 } (12px dots)
-OFFSET_X = 16
-OFFSET_Y = 20
+INLINE_T3_CLASSES = {"com.t3tools.T3Code"}
+SELF_DRAWN_LIGHT_CLASSES = {"tahoe-finder", "tahoe-finder-chooser"}
+CHROME_PREFS_BY_CLASS = {
+    "google-chrome": "~/.config/google-chrome/Default/Preferences",
+    "chromium": "~/.config/chromium/Default/Preferences",
+    "brave-browser": "~/.config/BraveSoftware/Brave-Browser/Default/Preferences",
+}
+CHROME_CSD_CACHE_FILE = f"/tmp/omarchy-chrome-csd-cache-{os.getuid()}.json"
+EXCLUDED_CLASS_RE = re.compile(r"^WebcamOverlay-(small|medium|large)$")
 CLUSTER_W = 52
-CLUSTER_H = 14
+CLUSTER_H = 12
+
+
+def chrome_pref_uses_csd(cls):
+    pref_path = CHROME_PREFS_BY_CLASS.get(cls)
+    if not pref_path:
+        return False
+    try:
+        with open(os.path.expanduser(pref_path), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return bool(data.get("browser", {}).get("custom_chrome_frame", True))
+    except Exception:
+        return False
+
+
+def hex_to_rgb(color):
+    c = color.lstrip("#")
+    return (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16))
+
+
+def rgb_dist(a, b):
+    return abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2])
+
+
+def load_csd_cache():
+    try:
+        with open(CHROME_CSD_CACHE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_csd_cache(cache):
+    tmp = f"{CHROME_CSD_CACHE_FILE}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cache, f)
+        os.replace(tmp, CHROME_CSD_CACHE_FILE)
+    except Exception:
+        pass
+
+
+def sample_screen_rgb(x, y):
+    """Sample a single logical screen coordinate via grim PPM (~6ms)."""
+    try:
+        raw = subprocess.check_output(
+            ["grim", "-g", f"{int(x)},{int(y)} 2x2", "-t", "ppm", "-"],
+            stderr=subprocess.DEVNULL,
+            timeout=0.5,
+        )
+        # Binary PPM (P6): "P6\n<w> <h>\n<maxval>\n<rgb bytes...>"
+        nl = 0
+        idx = 0
+        while idx < len(raw) and nl < 3:
+            if raw[idx] == 10:  # '\n'
+                nl += 1
+            idx += 1
+        if idx + 3 <= len(raw):
+            return (raw[idx], raw[idx + 1], raw[idx + 2])
+    except Exception:
+        pass
+    return None
+
+
+def point_occluded(px, py, w, clients, ws_id, bar_h, csd_map):
+    w_hist = int(w.get("focusHistoryID", 9999))
+    w_pin = bool(w.get("pinned"))
+    w_flt = bool(w.get("floating"))
+    for o in clients:
+        if o.get("address") == w.get("address"):
+            continue
+        if not o.get("mapped") or o.get("hidden"):
+            continue
+        if (o.get("workspace") or {}).get("id") != ws_id:
+            continue
+        o_pin, o_flt = bool(o.get("pinned")), bool(o.get("floating"))
+        o_hist = int(o.get("focusHistoryID", 9999))
+        if o_pin != w_pin:
+            o_above = o_pin
+        elif o_flt != w_flt:
+            o_above = o_flt
+        else:
+            o_above = o_hist < w_hist
+        if not o_above:
+            continue
+        oat = o.get("at") or [0, 0]
+        osz = o.get("size") or [0, 0]
+        ox1 = int(oat[0])
+        oy1 = int(oat[1]) - (bar_h if window_has_hyprbar(o, bar_h, csd_map) else 0)
+        ox2 = int(oat[0]) + int(osz[0])
+        oy2 = int(oat[1]) + int(osz[1])
+        if ox1 <= px < ox2 and oy1 <= py < oy2:
+            return True
+    return False
+
+
+def resolve_chrome_csd(w, chrome_bg, clients, ws_id, bar_h, cache, csd_map):
+    """Distinguish tabbed Chrome windows (CSD) from Chrome popups (SSD + hyprbars)."""
+    cls = w.get("class") or ""
+    if not chrome_pref_uses_csd(cls):
+        return (False, "")
+
+    addr = (w.get("address") or "").lower()
+    now = time.time()
+    entry = cache.get(addr)
+    if entry and entry.get("pref") is True and entry.get("settled") is True:
+        bg = chrome_bg if entry.get("is_theme_bg") else (entry.get("bg") or chrome_bg)
+        return (bool(entry.get("csd")), bg)
+
+    # Probe once the window's top strip is unobstructed at (at[0]+75..110, at[1]+2).
+    at = w.get("at") or [0, 0]
+    sz = w.get("size") or [0, 0]
+    sx = int(at[0]) + min(110, max(75, int(sz[0]) // 2))
+    sy = int(at[1]) + 2
+    if int(w.get("fullscreen", 0)) != 0 or point_occluded(sx, sy, w, clients, ws_id, bar_h, csd_map):
+        if entry:
+            bg = chrome_bg if entry.get("is_theme_bg") else (entry.get("bg") or chrome_bg)
+            return (bool(entry.get("csd")), bg)
+        return (True, chrome_bg)
+
+    rgb = sample_screen_rgb(sx, sy)
+    if rgb is None:
+        return (True, chrome_bg)
+
+    theme_rgb = hex_to_rgb(chrome_bg)
+    title = w.get("title") or ""
+    is_theme_bg = rgb_dist(rgb, theme_rgb) <= 15
+    is_incog = rgb_dist(rgb, (32, 33, 36)) <= 10
+    is_picker = title == "Google Chrome" and rgb_dist(rgb, (41, 42, 45)) <= 10
+
+    if is_theme_bg:
+        is_csd = True
+        detected_bg = chrome_bg
+    elif is_incog or is_picker:
+        is_csd = True
+        detected_bg = f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
+    else:
+        # Popups (Google OAuth, WhatsApp call, etc.) start immediately with Chrome's
+        # toolbar/location bar (#2b2c38) at y+2 and receive a 28px hyprbars titlebar.
+        is_csd = False
+        detected_bg = ""
+
+    first_ts = entry.get("first_ts", now) if entry else now
+    # Lock immediately if clearly matching tabbed Chrome theme; otherwise wait 0.45s
+    # so Hyprland's popin 92% open animation finishes before locking SSD.
+    settled = is_theme_bg or (now - first_ts >= 0.45)
+    cache[addr] = {
+        "csd": is_csd,
+        "bg": detected_bg,
+        "is_theme_bg": is_theme_bg,
+        "pref": True,
+        "first_ts": first_ts,
+        "settled": settled,
+    }
+    return (is_csd, detected_bg)
+
+
+def get_chrome_tab_bg():
+    theme_dir = os.path.expanduser("~/.local/state/omarchy/current/theme")
+    try:
+        with open(os.path.join(theme_dir, "chromium.theme"), "r", encoding="utf-8") as f:
+            parts = [int(p.strip()) for p in f.read().strip().split(",")]
+            if len(parts) == 3:
+                return f"#{parts[0]:02x}{parts[1]:02x}{parts[2]:02x}"
+    except Exception:
+        pass
+    try:
+        with open(os.path.join(theme_dir, "colors.toml"), "r", encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r'^\s*background\s*=\s*"(#[0-9a-fA-F]{6})"', line)
+                if m:
+                    return m.group(1)
+    except Exception:
+        pass
+    return "#1a1b26"
 
 
 def hyprctl_json(*args):
@@ -37,6 +223,30 @@ def rects_overlap(ax1, ay1, ax2, ay2, bx1, by1, bx2, by2):
     return ax1 < bx2 and ax2 > bx1 and ay1 < by2 and ay2 > by1
 
 
+def has_tag(window, tag_name):
+    return any(t.rstrip("*") == tag_name for t in (window.get("tags") or []))
+
+
+def window_has_hyprbar(window, bar_h, csd_map=None):
+    if bar_h <= 0:
+        return False
+    cls = window.get("class") or ""
+    title = window.get("title") or ""
+    addr = (window.get("address") or "").lower()
+    is_chrome_csd = csd_map.get(addr, False) if csd_map is not None else chrome_pref_uses_csd(cls)
+    if cls in INLINE_T3_CLASSES or cls in SELF_DRAWN_LIGHT_CLASSES or is_chrome_csd:
+        return False
+    if not window.get("floating", False) or int(window.get("fullscreen", 0)) != 0:
+        return False
+    if has_tag(window, "pip"):
+        return False
+    if EXCLUDED_CLASS_RE.match(cls):
+        return False
+    if cls == "Hermes" and title == "Hermes HUD":
+        return False
+    return has_tag(window, "omarchy-titlebar")
+
+
 def main():
     try:
         monitors = hyprctl_json("monitors")
@@ -46,6 +256,7 @@ def main():
         return
 
     bar_h = get_bar_height()
+    chrome_bg = get_chrome_tab_bg()
     mon_by_id = {m["id"]: m for m in monitors}
     active_ws_by_mon = {
         m["id"]: (m.get("activeWorkspace") or {}).get("id") for m in monitors
@@ -54,14 +265,50 @@ def main():
         m["id"]: bool((m.get("specialWorkspace") or {}).get("name")) for m in monitors
     }
 
-    results = []
+    cache = load_csd_cache()
+    live_addrs = {(c.get("address") or "").lower() for c in clients}
+    cache_dirty = False
+    for stale in [k for k in cache.keys() if k not in live_addrs]:
+        del cache[stale]
+        cache_dirty = True
+
+    csd_map = {}
+    chrome_bg_map = {}
+    # Seed csd_map from settled cache first so occlusion checks are accurate.
+    for c in clients:
+        addr = (c.get("address") or "").lower()
+        cls = c.get("class") or ""
+        if cls in CHROME_PREFS_BY_CLASS:
+            ent = cache.get(addr)
+            if ent and ent.get("pref") is True:
+                csd_map[addr] = bool(ent.get("csd"))
+                chrome_bg_map[addr] = chrome_bg if ent.get("is_theme_bg") else (ent.get("bg") or chrome_bg)
+
+    # Resolve any active-workspace Chrome windows that aren't settled yet.
     for w in clients:
-        if w.get("class") not in TARGET_CLASSES:
-            continue
         if not w.get("mapped") or w.get("hidden"):
             continue
-        # Hide in true fullscreen (mode 2); show in floating/tiled/maximized (0 or 1).
-        if int(w.get("fullscreen", 0)) == 2:
+        cls = w.get("class") or ""
+        if cls not in CHROME_PREFS_BY_CLASS:
+            continue
+        mon_id = w.get("monitor")
+        ws_id = (w.get("workspace") or {}).get("id")
+        if ws_id != active_ws_by_mon.get(mon_id) or special_open_by_mon.get(mon_id):
+            continue
+        addr = (w.get("address") or "").lower()
+        before = json.dumps(cache.get(addr), sort_keys=True)
+        is_csd, detected_bg = resolve_chrome_csd(w, chrome_bg, clients, ws_id, bar_h, cache, csd_map)
+        csd_map[addr] = is_csd
+        chrome_bg_map[addr] = detected_bg or chrome_bg
+        if json.dumps(cache.get(addr), sort_keys=True) != before:
+            cache_dirty = True
+
+    if cache_dirty:
+        save_csd_cache(cache)
+
+    results = []
+    for w in clients:
+        if not w.get("mapped") or w.get("hidden"):
             continue
         mon_id = w.get("monitor")
         mon = mon_by_id.get(mon_id)
@@ -75,11 +322,38 @@ def main():
 
         at = w.get("at") or [0, 0]
         sz = w.get("size") or [0, 0]
-        if sz[0] < 160 or sz[1] < 80:
+        if sz[0] < 120 or sz[1] < 60:
             continue
 
-        gx = int(at[0]) + OFFSET_X
-        gy = int(at[1]) + OFFSET_Y
+        cls = w.get("class") or ""
+        addr = (w.get("address") or "").lower()
+        if cls in SELF_DRAWN_LIGHT_CLASSES:
+            continue
+        plate = False
+        bg = ""
+        if cls in INLINE_T3_CLASSES:
+            if int(w.get("fullscreen", 0)) == 2:
+                continue
+            gx = int(at[0]) + 15
+            gy = int(at[1]) + 16
+            plate = True
+            bg = chrome_bg
+        elif csd_map.get(addr, False):
+            if int(w.get("fullscreen", 0)) == 2 or int(w.get("fullscreenClient", 0)) == 2:
+                continue
+            gx = int(at[0]) + 15
+            gy = int(at[1]) + 16
+            plate = True
+            bg = chrome_bg_map.get(addr, chrome_bg)
+        elif window_has_hyprbar(w, bar_h, csd_map):
+            gx = int(at[0]) + 12
+            gy = int(at[1]) - bar_h + (bar_h - CLUSTER_H) // 2
+            res = mon.get("reserved") or [0, 0, 0, 0]
+            if gy < int(mon.get("y", 0)) + int(res[1]):
+                continue
+        else:
+            continue
+
         gx2 = gx + CLUSTER_W
         gy2 = gy + CLUSTER_H
 
@@ -93,27 +367,21 @@ def main():
             if (o.get("workspace") or {}).get("id") != ws_id:
                 continue
             o_hist = int(o.get("focusHistoryID", 9999))
-            o_above = (
-                bool(o.get("pinned")) and not bool(w.get("pinned"))
-            ) or (
-                bool(o.get("floating")) and not bool(w.get("floating"))
-            ) or (
-                o_hist < w_hist
-            )
+            w_pin, o_pin = bool(w.get("pinned")), bool(o.get("pinned"))
+            w_flt, o_flt = bool(w.get("floating")), bool(o.get("floating"))
+            if o_pin != w_pin:
+                o_above = o_pin
+            elif o_flt != w_flt:
+                o_above = o_flt
+            else:
+                o_above = o_hist < w_hist
             if not o_above:
                 continue
 
             oat = o.get("at") or [0, 0]
             osz = o.get("size") or [0, 0]
-            o_tags = o.get("tags") or []
-            o_has_bar = (
-                bool(o.get("floating"))
-                and int(o.get("fullscreen", 0)) == 0
-                and (o.get("class") not in TARGET_CLASSES)
-                and any(t.rstrip("*") == "omarchy-titlebar" for t in o_tags)
-            )
             ox1 = int(oat[0])
-            oy1 = int(oat[1]) - (bar_h if o_has_bar else 0)
+            oy1 = int(oat[1]) - (bar_h if window_has_hyprbar(o, bar_h, csd_map) else 0)
             ox2 = int(oat[0]) + int(osz[0])
             oy2 = int(oat[1]) + int(osz[1])
 
@@ -128,9 +396,13 @@ def main():
             {
                 "monitor": mon.get("name", ""),
                 "address": w.get("address", ""),
+                "class": cls,
+                "wsId": ws_id,
                 "x": gx - int(mon.get("x", 0)),
                 "y": gy - int(mon.get("y", 0)),
                 "focused": w_hist == 0,
+                "plate": plate,
+                "bg": bg,
             }
         )
 

@@ -34,6 +34,9 @@ BarWidget {
       "zen": "Zen",
       "org.gnome.nautilus": "Finder",
       "folio": "Finder",
+      "tahoe-finder": "Finder",
+      "tahoe-finder-chooser": "Finder",
+      "folio-chooser": "Finder",
       "code": "VS Code",
       "code-url-handler": "VS Code",
       "cursor": "Cursor",
@@ -101,7 +104,7 @@ BarWidget {
       return [
         { kind: "item", label: strings.t("newTerminal"), shortcut: "⌘⏎", cmd: "omarchy-launch-terminal" },
         { kind: "item", label: strings.t("newBrowser"), shortcut: "⌘N", cmd: "omarchy-launch-browser" },
-        { kind: "item", label: strings.t("openFiles"), shortcut: "⌘F", cmd: "omarchy-launch-files" },
+        { kind: "item", label: strings.t("openFiles"), shortcut: "⌘F", cmd: "tahoe-finder" },
         { kind: "sep" },
         { kind: "item", label: strings.t("screenshot"), shortcut: "⇧⌘4", cmd: "omarchy-capture-screenshot" },
         { kind: "item", label: strings.t("clipboard"), shortcut: "⇧⌘V", cmd: "omarchy-shell shell toggle omarchy.clipboard" }
@@ -131,6 +134,13 @@ BarWidget {
 
   function close() { activeMenu = "" }
   function toggleMenu(name) { activeMenu = (activeMenu === name) ? "" : name }
+
+  // Dedicated popout coordinator handle so Omarchy's one-popup-at-a-time
+  // handoff still works without triggering the bar's accent underline indicator.
+  QtObject {
+    id: popoutOwner
+    function close() { root.close() }
+  }
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -181,7 +191,7 @@ BarWidget {
       Text {
         id: fileText
         anchors.centerIn: parent; textFormat: Text.PlainText; text: strings.t("file")
-        color: root.fg; opacity: 0.90; font.family: root.uiFont; font.pixelSize: Style.space(13); font.weight: Font.Normal
+        color: root.fg; opacity: root.activeMenu === "file" ? 1.0 : 0.90; font.family: root.uiFont; font.pixelSize: Style.space(13); font.weight: Font.Normal
         renderType: Text.NativeRendering
       }
 
@@ -204,7 +214,7 @@ BarWidget {
       Text {
         id: windowText
         anchors.centerIn: parent; textFormat: Text.PlainText; text: strings.t("window")
-        color: root.fg; opacity: 0.90; font.family: root.uiFont; font.pixelSize: Style.space(13); font.weight: Font.Normal
+        color: root.fg; opacity: root.activeMenu === "window" ? 1.0 : 0.90; font.family: root.uiFont; font.pixelSize: Style.space(13); font.weight: Font.Normal
         renderType: Text.NativeRendering
       }
 
@@ -240,10 +250,10 @@ BarWidget {
       function onActiveMenuChanged() {
         if (!root.bar) return
         if (root.activeMenu !== "") {
-          root.bar.requestPopout(root)
+          root.bar.requestPopout(popoutOwner)
           Qt.callLater(function() { keyTrap.forceActiveFocus() })
-        } else if (root.bar.activePopout === root) {
-          root.bar.releasePopout(root)
+        } else if (root.bar.activePopout === popoutOwner) {
+          root.bar.releasePopout(popoutOwner)
         }
       }
     }

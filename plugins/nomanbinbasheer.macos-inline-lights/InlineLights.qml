@@ -5,18 +5,34 @@ import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 
-// Inline macOS traffic-light window controls rendered directly inside T3 Code's
-// 52px top-left header (hiddenInset style), matching native macOS Electron apps.
+// Unified macOS traffic-light window controls rendered with exact macOS SVGs
+// across T3 Code (inline in its 52px header) and every floating window's titlebar.
 Item {
   id: root
 
   property var shell: null
   property var manifest: null
   property var windows: []
+  property var cachedByAddr: ({})
 
   readonly property string cfgHome: Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")
   readonly property string stateBin: cfgHome + "/omarchy/bin/macos-inline-lights-state"
   readonly property string snapBin: cfgHome + "/omarchy/bin/macos-window-snap"
+
+  function normAddr(raw) {
+    var s = String(raw || "").trim().toLowerCase()
+    if (!s) return ""
+    return s.indexOf("0x") === 0 ? s : ("0x" + s)
+  }
+
+  function dismissWindowImmediately(addr) {
+    if (!addr) return
+    var next = []
+    for (var i = 0; i < root.windows.length; i++) {
+      if (root.windows[i] && root.windows[i].address !== addr) next.push(root.windows[i])
+    }
+    root.windows = next
+  }
 
   function refresh() {
     if (stateProc.running) {
@@ -24,6 +40,31 @@ Item {
       return
     }
     stateProc.running = true
+  }
+
+  function fastPromoteAddress(rawAddr) {
+    var addr = normAddr(rawAddr)
+    if (!addr) return
+    var cached = cachedByAddr[addr]
+    if (!cached || !cached.plate) return
+    var mon = Hyprland.focusedMonitor
+    var activeWs = (mon && mon.activeWorkspace) ? mon.activeWorkspace.id : -1
+    if (cached.wsId !== activeWs) return
+    for (var i = 0; i < root.windows.length; i++) {
+      var w = root.windows[i]
+      if (w && normAddr(w.address) === addr && w.focused) return
+    }
+    root.windows = [{
+      monitor: cached.monitor,
+      address: cached.address,
+      "class": cached["class"],
+      wsId: cached.wsId,
+      x: cached.x,
+      y: cached.y,
+      focused: true,
+      plate: true,
+      bg: cached.bg
+    }]
   }
 
   property bool pendingRefresh: false
@@ -35,7 +76,17 @@ Item {
       onStreamFinished: {
         try {
           var parsed = JSON.parse(text.trim() || "[]")
-          if (Array.isArray(parsed)) root.windows = parsed
+          if (Array.isArray(parsed)) {
+            root.windows = parsed
+            var nextCache = Object.assign({}, root.cachedByAddr)
+            for (var i = 0; i < parsed.length; i++) {
+              var item = parsed[i]
+              if (item && item.address && item.plate) {
+                nextCache[root.normAddr(item.address)] = item
+              }
+            }
+            root.cachedByAddr = nextCache
+          }
         } catch (e) {
           root.windows = []
         }
@@ -51,18 +102,35 @@ Item {
 
   Timer {
     id: debounceTimer
-    interval: 24
+    interval: 16
     repeat: false
     onTriggered: root.refresh()
   }
 
-  // Light safety poll so drag/resize settlements never go stale.
+  // Re-probe newly opened windows right after Hyprland's popin 92% open animation settles
+  // so Chrome popups (SSD + hyprbars) vs Chrome tabbed windows (CSD) lock in cleanly.
+  Timer {
+    id: openSettleTimer
+    interval: 480
+    repeat: false
+    onTriggered: root.refresh()
+  }
+
+  // Light safety poll so drag/resize settlements never drift.
   Timer {
     id: safetyTimer
-    interval: 1200
+    interval: 900
     repeat: true
     running: true
     onTriggered: root.refresh()
+  }
+
+  Connections {
+    target: ToplevelManager
+    ignoreUnknownSignals: true
+    function onActiveToplevelChanged() {
+      root.refresh()
+    }
   }
 
   Connections {
@@ -70,8 +138,16 @@ Item {
     ignoreUnknownSignals: true
     function onRawEvent(event) {
       var n = String(event ? event.name : "")
-      if (n === "activewindow" || n === "activewindowv2" || n === "workspace" || n === "workspacev2"
-          || n === "focusedmon" || n === "openwindow" || n === "closewindow"
+      if (n === "activewindowv2") {
+        root.fastPromoteAddress(event ? event.data : "")
+        root.refresh()
+      } else if (n === "activewindow") {
+        root.refresh()
+      } else if (n === "openwindow") {
+        debounceTimer.restart()
+        openSettleTimer.restart()
+      } else if (n === "workspace" || n === "workspacev2"
+          || n === "focusedmon" || n === "closewindow"
           || n === "movewindow" || n === "movewindowv2" || n === "changefloatingmode"
           || n === "fullscreen" || n === "activespecial" || n === "pin") {
         debounceTimer.restart()
@@ -81,24 +157,26 @@ Item {
 
   Component.onCompleted: root.refresh()
 
-  function windowForScreen(screenName) {
-    for (var i = 0; i < root.windows.length; i++) {
-      if (root.windows[i].monitor === screenName) return root.windows[i]
+  function screenByName(name) {
+    var screens = Quickshell.screens
+    for (var i = 0; i < screens.length; i++) {
+      if (screens[i] && screens[i].name === name) return screens[i]
     }
-    return null
+    return screens.length > 0 ? screens[0] : null
   }
 
+  // Up to 8 simultaneous visible floating windows across screens.
   Variants {
-    model: Quickshell.screens
+    model: [0, 1, 2, 3, 4, 5, 6, 7]
 
     PanelWindow {
       id: overlay
-      required property var modelData
-      screen: modelData
+      required property int modelData
 
-      readonly property var winInfo: root.windowForScreen(modelData ? modelData.name : "")
+      readonly property var winInfo: (modelData < root.windows.length) ? root.windows[modelData] : null
       readonly property bool hasWin: winInfo !== null
 
+      screen: hasWin ? root.screenByName(winInfo.monitor) : (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
       visible: hasWin
       color: "transparent"
       exclusionMode: ExclusionMode.Ignore
@@ -108,7 +186,7 @@ Item {
 
       anchors { top: true; bottom: true; left: true; right: true }
 
-      // Click-through everywhere except the exact 54x16 traffic-light pill.
+      // Click-through everywhere except this window's exact 56x16 traffic-light pill.
       mask: Region {
         item: overlay.hasWin ? cluster : null
       }
@@ -116,18 +194,40 @@ Item {
       Item {
         id: cluster
         visible: overlay.hasWin
-        x: overlay.hasWin ? Math.round(overlay.winInfo.x - 2) : -200
-        y: overlay.hasWin ? Math.round(overlay.winInfo.y - 2) : -200
-        width: 56
-        height: 16
+        opacity: overlay.hasWin ? 1.0 : 0.0
+        Behavior on opacity { NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
+        readonly property bool usePlate: overlay.hasWin ? !!overlay.winInfo.plate : false
+        readonly property string plateBg: overlay.hasWin ? String(overlay.winInfo.bg || "#1a1b26") : "#1a1b26"
+        readonly property int padLeft: usePlate ? 8 : 2
+        readonly property int padTop: usePlate ? 7 : 2
+        x: overlay.hasWin ? Math.round(overlay.winInfo.x - padLeft) : -200
+        y: overlay.hasWin ? Math.round(overlay.winInfo.y - padTop) : -200
+        width: usePlate ? 62 : 56
+        height: usePlate ? 24 : 16
 
         readonly property bool isFocused: overlay.hasWin ? !!overlay.winInfo.focused : false
-        readonly property bool clusterHovered: closeMa.containsMouse || minMa.containsMouse || zoomMa.containsMouse
+        readonly property bool clusterHovered: closeMa.containsMouse || minMa.containsMouse || zoomMa.containsMouse || (plateMa.enabled && plateMa.containsMouse)
         readonly property bool activeLook: isFocused || clusterHovered
         readonly property string addr: overlay.hasWin ? String(overlay.winInfo.address || "") : ""
 
+        // Seamless tab-strip backing plate for Chrome CSD so native caption glyphs stay hidden.
+        Rectangle {
+          anchors.fill: parent
+          visible: cluster.usePlate
+          radius: 6
+          color: cluster.plateBg
+        }
+
+        MouseArea {
+          id: plateMa
+          anchors.fill: parent
+          enabled: cluster.usePlate
+          hoverEnabled: true
+        }
+
         Row {
-          anchors.centerIn: parent
+          x: cluster.padLeft
+          y: cluster.padTop
           spacing: 8
 
           // Red: Close
@@ -156,7 +256,9 @@ Item {
               cursorShape: Qt.PointingHandCursor
               onClicked: {
                 if (cluster.addr !== "") {
-                  Util.execDetached("hyprctl dispatch 'hl.dsp.window.close({ window = \"address:" + cluster.addr + "\" })'")
+                  var addr = cluster.addr
+                  root.dismissWindowImmediately(addr)
+                  Util.execDetached("hyprctl dispatch 'hl.dsp.window.close({ window = \"address:" + addr + "\" })'")
                 }
               }
             }
@@ -188,7 +290,9 @@ Item {
               cursorShape: Qt.PointingHandCursor
               onClicked: {
                 if (cluster.addr !== "") {
-                  Util.execDetached("omarchy-hyprland-window-minimize " + cluster.addr)
+                  var addr = cluster.addr
+                  root.dismissWindowImmediately(addr)
+                  Util.execDetached("python3 '" + root.snapBin + "' minimize " + addr)
                 }
               }
             }

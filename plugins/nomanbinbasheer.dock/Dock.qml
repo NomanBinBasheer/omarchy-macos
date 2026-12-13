@@ -199,10 +199,16 @@ Item {
     root.settleLaunches()
   }
 
-  // An app launched from the dock pulses its dot until a new window of it
-  // shows up, a bar panel opens, or ten seconds pass.
+  // An app launched from the dock bounces smoothly until a new window of it
+  // shows up (always completing at least one full parabolic gravity arc),
+  // a bar panel opens, or ten seconds pass.
   property var launches: ({})
   readonly property int launchTimeout: 10000
+  readonly property string cfgHome: Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")
+  readonly property string snapBin: cfgHome + "/omarchy/bin/macos-window-snap"
+
+  signal launchBounceRequested(string key)
+  signal restoreHopRequested(string key)
 
   function isLaunching(key) {
     return root.launches[key] !== undefined
@@ -258,6 +264,7 @@ Item {
     var next = Object.assign({}, root.launches)
     next[item.key] = { at: Date.now(), windows: item.windows.length }
     root.launches = next
+    root.launchBounceRequested(item.key)
     root.launchEntry(entry)
   }
 
@@ -265,7 +272,7 @@ Item {
     if (entry && root.appLibrary) root.appLibrary.launch(entry.id, entry.name)
   }
 
-  function activate(item) {
+  function activate(item, dockX, dockY) {
     if (!item) return
     var monitor = Hyprland.focusedMonitor
     var workspaceId = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
@@ -277,7 +284,9 @@ Item {
       root.launch(item)
       return
     }
-    root.bringForward(item.windows[index])
+    var targetWin = item.windows[index]
+    if (targetWin && targetWin.minimized) root.restoreHopRequested(item.key)
+    root.bringForward(targetWin, dockX, dockY)
   }
 
   property var pendingNoAnimUnsets: []
@@ -308,8 +317,8 @@ Item {
   }
 
   // A window the dock brings forward lands on top of the others, focused; a
-  // minimized one first comes back to the workspace in front of the user.
-  function bringForward(window) {
+  // minimized one emerges smoothly upward out of its Dock icon (macOS Scale Effect).
+  function bringForward(window, dockX, dockY) {
     var address = String(window.address || "").trim()
     if (address && address.indexOf("0x") !== 0) address = "0x" + address
     if (!/^0x[0-9a-f]+$/i.test(address)) {
@@ -321,10 +330,12 @@ Item {
       var monitor = Hyprland.focusedMonitor
       var workspace = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
       if (!(workspace >= 1)) return
-      // A restored window is simply there again, without animating in.
-      Hyprland.dispatch("hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"1\", " + target + " })")
-      Hyprland.dispatch("hl.dsp.window.move({ workspace = \"" + workspace + "\", " + target + " })")
-      scheduleNoAnimUnset(address)
+      var cmd = "python3 " + Util.shellQuote(root.snapBin) + " unminimize " + Util.shellQuote(address)
+      if (dockX !== undefined && dockY !== undefined && !isNaN(dockX) && !isNaN(dockY)) {
+        cmd += " " + Math.round(dockX) + " " + Math.round(dockY)
+      }
+      Util.execDetached(cmd)
+      return
     }
     Hyprland.dispatch("hl.dsp.focus({ " + target + " })")
     Hyprland.dispatch("hl.dsp.window.alter_zorder({ mode = \"top\", " + target + " })")
@@ -478,6 +489,10 @@ Item {
     // The layout commands call this after changing a workspace's mode.
     function refresh(): void { root.refresh() }
     function apps(): void { appGrid.toggle() }
+    function launch(key: string): void {
+      var item = root.itemFor(key)
+      if (item) root.activate(item)
+    }
   }
 
   // An app dragged out of the app grid: the grid holds the pointer and
