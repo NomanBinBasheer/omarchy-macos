@@ -41,6 +41,8 @@ PYEOF
     omarchy plugin enable omarchy.dock >/dev/null 2>&1 || true
     omarchy plugin disable nomanbinbasheer.menu >/dev/null 2>&1 || true
     omarchy plugin enable omarchy.menu >/dev/null 2>&1 || true
+    omarchy plugin disable nomanbinbasheer.notifications >/dev/null 2>&1 || true
+    omarchy plugin enable omarchy.notifications >/dev/null 2>&1 || true
   fi
 fi
 
@@ -60,7 +62,8 @@ for p in \
   nomanbinbasheer.macos-wifi \
   nomanbinbasheer.macos-workspaces \
   nomanbinbasheer.macos-world-clock \
-  nomanbinbasheer.menu
+  nomanbinbasheer.menu \
+  nomanbinbasheer.notifications
 do
   rm -rf "$PLUGINS_DST/$p"
 done

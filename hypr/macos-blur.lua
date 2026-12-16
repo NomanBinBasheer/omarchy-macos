@@ -154,6 +154,12 @@ hl.layer_rule({
   ignore_alpha = 0.15,
 })
 
+hl.layer_rule({
+  match = { namespace = "^omarchy-notifications$" },
+  blur = true,
+  ignore_alpha = 0.14,
+})
+
 -- Keep floating macOS workspaces from getting stuck behind allowedOverFullscreen
 -- floating windows when a window enters Hyprland's maximized state (fullscreen == 1).
 -- Converting maximized -> normal floating fill preserves the exact geometry while

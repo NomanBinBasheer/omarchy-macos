@@ -31,6 +31,7 @@ PLUGINS=(
   nomanbinbasheer.macos-workspaces
   nomanbinbasheer.macos-world-clock
   nomanbinbasheer.menu
+  nomanbinbasheer.notifications
 )
 
 log "Syncing plugins from $OMARCHY_CFG/plugins/"
