@@ -637,6 +637,19 @@ BarWidget {
 
         Rectangle { width: parent.width; height: 1; color: root.glassBorder; opacity: 0.7 }
 
+        // Omarchy's network tools, kept from its network panel.
+        Rectangle {
+          width: parent.width; height: Style.space(30); radius: Style.space(8)
+          color: wifiQrMa.containsMouse ? root.glassTileHover : "transparent"
+          Text { anchors.left: parent.left; anchors.leftMargin: Style.space(6); anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: "Share Network with QR Code…"; color: root.primaryText; opacity: 0.9; font.family: root.uiFont; font.pixelSize: Style.space(12) }
+          MouseArea { id: wifiQrMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { root.close(); if (root.bar) root.bar.run("omarchy-shell shell summon omarchy.wifiqr '{}'") } }
+        }
+        Rectangle {
+          width: parent.width; height: Style.space(30); radius: Style.space(8)
+          color: wifiSpeedMa.containsMouse ? root.glassTileHover : "transparent"
+          Text { anchors.left: parent.left; anchors.leftMargin: Style.space(6); anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: "Run Speed Test…"; color: root.primaryText; opacity: 0.9; font.family: root.uiFont; font.pixelSize: Style.space(12) }
+          MouseArea { id: wifiSpeedMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { root.close(); if (root.bar) root.bar.run("omarchy-shell shell summon omarchy.speedtest '{}'") } }
+        }
         Rectangle {
           width: parent.width; height: Style.space(30); radius: Style.space(8)
           color: wsMa.containsMouse ? root.glassTileHover : "transparent"

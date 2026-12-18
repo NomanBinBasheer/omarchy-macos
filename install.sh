@@ -253,7 +253,9 @@ layout["right"] = [
 
 # Remove duplicated status icons from the collapsible tray drawer and upgrade matching widgets
 # to their macOS 26 Tahoe Liquid Glass equivalents while preserving inline settings (e.g. cities)
-dup_tray_ids = {"omarchy.network", "omarchy.bluetooth", "omarchy.audio", "omarchy.monitor"}
+# omarchy.network stays in the drawer: "Wi-Fi Settings…" in the Wi-Fi menu and
+# Control Center opens it (DNS, IP, forget network, captive portal sign-in).
+dup_tray_ids = {"omarchy.bluetooth", "omarchy.audio", "omarchy.monitor"}
 tray_upgrades = {
     "omarchy.weather": "nomanbinbasheer.macos-weather",
     "omarchy.elsewhen": "nomanbinbasheer.macos-world-clock",
@@ -274,6 +276,8 @@ for item in existing_tray:
         new_tray.append(upgraded)
     else:
         new_tray.append(item)
+if not any(isinstance(i, dict) and i.get("id") == "omarchy.network" for i in new_tray):
+    new_tray.append({"id": "omarchy.network"})
 layout["tray"] = new_tray
 
 # Enable macOS Dock & disable stock omarchy.dock
