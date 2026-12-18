@@ -202,12 +202,15 @@ layout["left"] = [
     {"id": "nomanbinbasheer.macos-active-app"},
     {"id": "nomanbinbasheer.macos-workspaces"},
 ]
-layout["centerBegin"] = [{"id": "omarchy.indicators"}]
+# The centre is empty in the macOS layout, so Omarchy's status indicators (stay
+# awake, recording, Do Not Disturb...) sit with the menu bar extras on the right.
+layout["centerBegin"] = []
 layout["center"] = []
 layout["centerEnd"] = []
 
 # Replace stock right-side status widgets with macOS equivalents while preserving any extra user widgets
 replaced_right_ids = {
+    "omarchy.indicators",
     "omarchy.tray",
     "omarchy.system-update",
     "omarchy.network",
@@ -232,6 +235,7 @@ extra_right = [item for item in existing_right if isinstance(item, dict) and ite
 agents_id = "nomanbinbasheer.agents" if use_agents else "omarchy.agents"
 
 layout["right"] = [
+    {"id": "omarchy.indicators"},
     {"id": "omarchy.tray"},
     {"id": "omarchy.system-update"},
     *extra_right,
@@ -274,7 +278,11 @@ dock["background"] = "glassy"
 dock.setdefault("visibility", "hidden")
 
 plugins = data.setdefault("plugins", [])
-for svc_id in ("nomanbinbasheer.dock", "nomanbinbasheer.macos-inline-lights", "nomanbinbasheer.notifications"):
+# A third-party plugin is only enabled when shell.json lists it. The menu must be
+# listed too: omarchy.menu is disabled below, so without this Super+Space (and
+# every menu binding, the Apple menu's Settings/Appearance/App Store items and
+# Control Center shortcuts) opens nothing.
+for svc_id in ("nomanbinbasheer.dock", "nomanbinbasheer.macos-inline-lights", "nomanbinbasheer.notifications", "nomanbinbasheer.menu"):
     if not any(isinstance(p, dict) and p.get("id") == svc_id for p in plugins):
         plugins.append({"id": svc_id})
 
