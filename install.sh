@@ -15,6 +15,7 @@ SKIP_ICONS=0
 USE_AGENTS=1
 PLUGINS_ONLY=0
 NO_RESTART=0
+UPDATE_BUNDLED=0
 
 usage() {
   cat <<'EOF'
@@ -28,6 +29,8 @@ Options:
   --no-agents      Keep stock omarchy.agents instead of the macOS Liquid Glass Agents panel
   --plugins-only   Only update plugins and SF Symbol SVGs (leave shell.json/shell.toml/hyprland.lua untouched)
   --no-restart     Do not reload Hyprland or restart omarchy-shell after installing
+  --update-bundled Also overwrite bundled third-party plugins (e.g. abdullah.*) you
+                   already have installed (by default your copies are kept)
   -h, --help       Show this help message
 EOF
 }
@@ -38,6 +41,7 @@ for arg in "$@"; do
     --no-agents)    USE_AGENTS=0 ;;
     --plugins-only) PLUGINS_ONLY=1 ;;
     --no-restart)   NO_RESTART=1 ;;
+    --update-bundled) UPDATE_BUNDLED=1 ;;
     -h|--help)      usage; exit 0 ;;
     *)
       echo "Unknown option: $arg" >&2
@@ -108,6 +112,13 @@ for plugin_dir in "$REPO_DIR/plugins"/*; do
   name="$(basename "$plugin_dir")"
   if [[ "$USE_AGENTS" -eq 0 && "$name" == "nomanbinbasheer.agents" ]]; then
     warn "Skipping $name (--no-agents)"
+    continue
+  fi
+  # Bundled plugins from other authors (abdullah.*) may already be installed in
+  # a newer or customised form; rsync --delete would replace them and delete
+  # their extra files. Keep the user's copy unless asked otherwise.
+  if [[ "$name" != nomanbinbasheer.* && -d "$PLUGINS_DST/$name" && "$UPDATE_BUNDLED" -eq 0 ]]; then
+    warn "Keeping your existing $name (use --update-bundled to replace it)"
     continue
   fi
   if command -v rsync >/dev/null 2>&1; then

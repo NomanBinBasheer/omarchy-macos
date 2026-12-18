@@ -78,6 +78,12 @@ Or to update only plugins and icons without touching `shell.json`/`hyprland.lua`
 git pull && ./install.sh --plugins-only
 ```
 
+Bundled third-party plugins (`abdullah.*`) that you already have installed are kept as they are, since your copy may be newer or customised. To replace them with the bundled versions:
+
+```bash
+./install.sh --update-bundled
+```
+
 ### Uninstall / Revert to Stock Omarchy
 
 ```bash

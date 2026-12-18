@@ -104,7 +104,7 @@ BarWidget {
       return [
         { kind: "item", label: strings.t("newTerminal"), shortcut: "⌘⏎", cmd: "omarchy-launch-terminal" },
         { kind: "item", label: strings.t("newBrowser"), shortcut: "⌘N", cmd: "omarchy-launch-browser" },
-        { kind: "item", label: strings.t("openFiles"), shortcut: "⌘F", cmd: "tahoe-finder" },
+        { kind: "item", label: strings.t("openFiles"), shortcut: "⌘F", cmd: "command -v tahoe-finder >/dev/null && exec tahoe-finder || exec omarchy launch files" },
         { kind: "sep" },
         { kind: "item", label: strings.t("screenshot"), shortcut: "⇧⌘4", cmd: "omarchy-capture-screenshot" },
         { kind: "item", label: strings.t("clipboard"), shortcut: "⇧⌘V", cmd: "omarchy-shell shell toggle omarchy.clipboard" }
