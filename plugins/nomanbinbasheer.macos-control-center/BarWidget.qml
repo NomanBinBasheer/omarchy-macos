@@ -1827,7 +1827,7 @@ BarWidget {
             width: parent.width; height: Style.space(32); radius: Style.space(10)
             color: wifiSetMa.containsMouse ? root.glassRowHover : "transparent"
             Text { anchors.left: parent.left; anchors.leftMargin: Style.space(8); anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: strings.t("wifiSettings"); color: "#FFFFFF"; opacity: 0.92; font.family: root.uiFont; font.pixelSize: Style.space(12.5) }
-            MouseArea { id: wifiSetMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { root.close(); if (root.bar) root.bar.run("omarchy-shell omarchy.network toggle") } }
+            MouseArea { id: wifiSetMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { root.close(); if (root.bar) root.bar.run("omarchy-shell omarchy.network toggle 2>/dev/null || omarchy-launch-floating-terminal-with-presentation nmtui") } }
           }
         }
 

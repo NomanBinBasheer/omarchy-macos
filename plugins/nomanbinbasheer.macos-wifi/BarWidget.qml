@@ -282,7 +282,7 @@ BarWidget {
       if (root.bar) root.bar.hideTooltip(root)
       if (mouse.button === Qt.RightButton) {
         root.close()
-        if (root.bar) root.bar.run("omarchy-shell omarchy.network toggle")
+        if (root.bar) root.bar.run("omarchy-shell omarchy.network toggle 2>/dev/null || omarchy-launch-floating-terminal-with-presentation nmtui")
         return
       }
       if (!root.popupOpen) {
@@ -654,7 +654,7 @@ BarWidget {
           width: parent.width; height: Style.space(30); radius: Style.space(8)
           color: wsMa.containsMouse ? root.glassTileHover : "transparent"
           Text { anchors.left: parent.left; anchors.leftMargin: Style.space(6); anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: strings.t("wifiSettings"); color: root.primaryText; opacity: 0.9; font.family: root.uiFont; font.pixelSize: Style.space(12) }
-          MouseArea { id: wsMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { root.close(); if (root.bar) root.bar.run("omarchy-shell omarchy.network toggle") } }
+          MouseArea { id: wsMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { root.close(); if (root.bar) root.bar.run("omarchy-shell omarchy.network toggle 2>/dev/null || omarchy-launch-floating-terminal-with-presentation nmtui") } }
         }
       }
     }
