@@ -421,6 +421,10 @@ if [[ "$NO_RESTART" -eq 0 ]]; then
   ok "omarchy-shell restarted"
 fi
 
+if [[ -e "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/toggles/hypr/no-animations.lua" ]]; then
+  warn "Omarchy animations are off, so the spring/fade motion won't play. Turn them on with: omarchy toggle animations on"
+fi
+
 echo
 printf '\033[1;32mAll done!\033[0m Your Omarchy macOS 26 Tahoe Liquid Glass desktop is live.\n'
 echo "Backup saved at: $BACKUP_DIR"
