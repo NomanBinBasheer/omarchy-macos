@@ -93,26 +93,26 @@ BarWidget {
   readonly property var currentItems: {
     if (activeMenu === "app") {
       return [
-        { kind: "item", label: strings.t("minimize"), shortcut: "⌘M", cmd: "omarchy-hyprland-window-minimize" },
+        { kind: "item", label: strings.t("minimize"), shortcut: "❖M", cmd: "omarchy-hyprland-window-minimize" },
         { kind: "item", label: strings.t("zoomWindow"), shortcut: "⌃⌥↑", cmd: root.snapBin + " zoom" },
-        { kind: "item", label: strings.t("fullscreen"), shortcut: "⌘F", cmd: "hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = \"fullscreen\" })'" },
+        { kind: "item", label: strings.t("fullscreen"), shortcut: "❖F", cmd: "hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = \"fullscreen\" })'" },
         { kind: "sep" },
-        { kind: "item", label: strings.t("quitApp").arg(root.appName), shortcut: "⌘Q", cmd: "hyprctl dispatch 'hl.dsp.window.close()'" }
+        { kind: "item", label: strings.t("quitApp").arg(root.appName), shortcut: "❖W", cmd: "hyprctl dispatch 'hl.dsp.window.close()'" }
       ]
     }
     if (activeMenu === "file") {
       return [
-        { kind: "item", label: strings.t("newTerminal"), shortcut: "⌘⏎", cmd: "omarchy-launch-terminal" },
-        { kind: "item", label: strings.t("newBrowser"), shortcut: "⌘N", cmd: "omarchy-launch-browser" },
-        { kind: "item", label: strings.t("openFiles"), shortcut: "⌘F", cmd: "command -v tahoe-finder >/dev/null && exec tahoe-finder || exec omarchy launch files" },
+        { kind: "item", label: strings.t("newTerminal"), shortcut: "❖⏎", cmd: "omarchy-launch-terminal" },
+        { kind: "item", label: strings.t("newBrowser"), shortcut: "⇧❖B", cmd: "omarchy-launch-browser" },
+        { kind: "item", label: strings.t("openFiles"), shortcut: "⇧❖F", cmd: "command -v tahoe-finder >/dev/null && exec tahoe-finder || exec omarchy launch files" },
         { kind: "sep" },
-        { kind: "item", label: strings.t("screenshot"), shortcut: "⇧⌘4", cmd: "omarchy-capture-screenshot" },
-        { kind: "item", label: strings.t("clipboard"), shortcut: "⇧⌘V", cmd: "omarchy-shell shell toggle omarchy.clipboard" }
+        { kind: "item", label: strings.t("screenshot"), shortcut: "Print", cmd: "omarchy-capture-screenshot" },
+        { kind: "item", label: strings.t("clipboard"), shortcut: "⌃❖V", cmd: "omarchy-shell shell toggle omarchy.clipboard" }
       ]
     }
     if (activeMenu === "window") {
       return [
-        { kind: "item", label: strings.t("minimize"), shortcut: "⌘M", cmd: "omarchy-hyprland-window-minimize" },
+        { kind: "item", label: strings.t("minimize"), shortcut: "❖M", cmd: "omarchy-hyprland-window-minimize" },
         { kind: "item", label: strings.t("zoomWindow"), shortcut: "⌃⌥↑", cmd: root.snapBin + " zoom" },
         { kind: "item", label: strings.t("centerWindow"), shortcut: "⌃⌥C", cmd: root.snapBin + " center" },
         { kind: "sep" },
@@ -120,11 +120,11 @@ BarWidget {
         { kind: "item", label: strings.t("tileRight"), shortcut: "⌃⌥→", cmd: root.snapBin + " right" },
         { kind: "item", label: strings.t("tilePair"), shortcut: "⌃⌥P", cmd: root.snapBin + " pair" },
         { kind: "sep" },
-        { kind: "item", label: strings.t("fullscreen"), shortcut: "⌘F", cmd: "hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = \"fullscreen\" })'" },
-        { kind: "item", label: strings.t("toggleFloat"), shortcut: "⌘T", cmd: "hyprctl dispatch 'hl.dsp.window.float({ action = \"toggle\" })'" },
-        { kind: "item", label: strings.t("cycleLayout"), shortcut: "⌘L", cmd: "omarchy-hyprland-workspace-layout-toggle" },
+        { kind: "item", label: strings.t("fullscreen"), shortcut: "❖F", cmd: "hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = \"fullscreen\" })'" },
+        { kind: "item", label: strings.t("toggleFloat"), shortcut: "❖T", cmd: "hyprctl dispatch 'hl.dsp.window.float({ action = \"toggle\" })'" },
+        { kind: "item", label: strings.t("cycleLayout"), shortcut: "", cmd: "omarchy-hyprland-workspace-layout-toggle" },
         { kind: "sep" },
-        { kind: "item", label: strings.t("closeWindow"), shortcut: "⌘W", cmd: "hyprctl dispatch 'hl.dsp.window.close()'" }
+        { kind: "item", label: strings.t("closeWindow"), shortcut: "❖W", cmd: "hyprctl dispatch 'hl.dsp.window.close()'" }
       ]
     }
     return []
