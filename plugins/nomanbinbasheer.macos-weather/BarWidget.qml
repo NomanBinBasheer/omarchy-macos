@@ -46,7 +46,10 @@ BarWidget {
   }
 
   visible: panelLoader.item && panelLoader.item.label !== ""
-  implicitWidth: Style.space(30)
+  // Like the macOS Weather menu bar item: the temperature beside the symbol.
+  readonly property bool showTemperature: setting("showTemperature", true) !== false
+  readonly property string tempText: showTemperature && panelLoader.item && panelLoader.item.reportTempNum !== "" ? panelLoader.item.reportTempNum + "°" : ""
+  implicitWidth: pill.width + Style.space(2)
   implicitHeight: bar ? bar.barSize : Style.space(28)
 
   onBarChanged: injectPanel()
@@ -68,8 +71,9 @@ BarWidget {
     anchors.fill: parent
 
     Rectangle {
+      id: pill
       anchors.centerIn: parent
-      width: Style.space(28)
+      width: Math.max(Style.space(28), weatherRow.implicitWidth + Style.space(14))
       height: Math.max(Style.space(20), parent.height - Style.space(6))
       radius: height / 2
       color: root.opened ? root.barPillActive : "transparent"
@@ -77,8 +81,12 @@ BarWidget {
       border.color: Qt.rgba(1, 1, 1, 0.32)
       Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
-      Image {
+      Row {
+        id: weatherRow
         anchors.centerIn: parent
+        spacing: Style.space(4)
+      Image {
+        anchors.verticalCenter: parent.verticalCenter
         width: Style.space(16)
         height: Style.space(16)
         source: root.sfDir + root.barSfIcon + ".svg"
@@ -89,6 +97,17 @@ BarWidget {
         opacity: root.opened ? 1.0 : 0.90
         scale: barMa.pressed ? 0.90 : 1.0
         Behavior on scale { NumberAnimation { duration: Style.duration(100); easing.type: Easing.OutCubic } }
+      }
+      Text {
+        anchors.verticalCenter: parent.verticalCenter
+        visible: root.tempText !== ""
+        textFormat: Text.PlainText
+        text: root.tempText
+        color: root.bar ? root.bar.barForeground : "white"
+        font.family: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
+        font.pixelSize: Style.space(13)
+        font.weight: Font.Medium
+      }
       }
     }
 

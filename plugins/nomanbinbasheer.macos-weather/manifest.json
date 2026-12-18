@@ -5,7 +5,9 @@
   "version": "1.0.0",
   "author": "nomanbinbasheer",
   "description": "macOS 26 Tahoe Liquid Glass Weather widget with multi-color Apple Weather icons, city search, and temperature range forecast bars",
-  "kinds": ["bar-widget"],
+  "kinds": [
+    "bar-widget"
+  ],
   "entryPoints": {
     "barWidget": "BarWidget.qml"
   },
@@ -14,6 +16,17 @@
     "description": "macOS 26 Tahoe Liquid Glass Weather widget",
     "category": "Info",
     "allowMultiple": false,
-    "settingsForm": "weatherSettings"
+    "settingsForm": "weatherSettings",
+    "defaults": {
+      "showTemperature": true
+    },
+    "schema": [
+      {
+        "key": "showTemperature",
+        "type": "boolean",
+        "label": "Show temperature",
+        "defaultValue": true
+      }
+    ]
   }
 }
