@@ -24,7 +24,7 @@ Panel {
 
   // macOS 26 Tahoe Liquid Glass design tokens
   readonly property string sfDir: "file://" + (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/assets/macos-sf/"
-  readonly property string uiFont: "Adwaita Sans"
+  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property color appleBlue: "#0A84FF"
   readonly property color appleBlueVivid: "#007AFF"
   readonly property color appleGreen: "#30D158"
@@ -384,7 +384,7 @@ Panel {
       width: Style.space(28)
       height: Math.max(Style.space(20), parent.height - Style.space(6))
       radius: height / 2
-      color: root.opened ? root.barPillActive : (barMa.containsMouse ? root.barPillHover : "transparent")
+      color: root.opened ? root.barPillActive : "transparent"
       border.width: root.opened ? 1 : 0
       border.color: Qt.rgba(1, 1, 1, 0.32)
       Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }

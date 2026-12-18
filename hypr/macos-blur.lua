@@ -154,6 +154,15 @@ hl.layer_rule({
   ignore_alpha = 0.15,
 })
 
+-- Omarchy's own shell popups (bar flyouts, launcher, OSD, polkit, clipboard,
+-- emojis) are see-through with a popups background-alpha below 1; blur what is
+-- behind them like Liquid Glass, without Omarchy's glassy-windows toggle.
+hl.layer_rule({
+  match = { namespace = "^(omarchy-keyboard-panel|omarchy-menu|omarchy-osd|omarchy-polkit|omarchy-clipboard|omarchy-emojis)$" },
+  blur = true,
+  ignore_alpha = 0.12,
+})
+
 hl.layer_rule({
   match = { namespace = "^omarchy-notifications$" },
   blur = true,

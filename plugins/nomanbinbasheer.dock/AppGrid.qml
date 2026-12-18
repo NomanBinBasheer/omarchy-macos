@@ -48,7 +48,7 @@ Item {
   readonly property int suggestionOffset: showSuggestions ? root.suggestedApps.length : 0
   readonly property int totalNavItems: suggestionOffset + root.apps.length
 
-  readonly property string uiFont: "Adwaita Sans"
+  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property string sfDir: "file://" + (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/assets/macos-sf/"
   readonly property color themeBg: Commons.Color.menu.background
   readonly property color themeFg: Commons.Color.menu.text

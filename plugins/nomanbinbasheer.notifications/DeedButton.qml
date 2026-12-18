@@ -14,7 +14,7 @@ Item {
   property var toast: null
   property string hint: ""              // the number key, in keyboard mode
   property bool isDark: true
-  property string uiFont: "Adwaita Sans"
+  property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   property string sfDir: ""
 
   readonly property bool isCode: deed && deed.kind === "code"

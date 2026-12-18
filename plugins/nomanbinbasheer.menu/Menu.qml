@@ -54,8 +54,8 @@ Item {
 
   function ping() { return "ok" }
 
-  property string fontFamily: "Adwaita Sans"
-  readonly property string uiFont: "Adwaita Sans"
+  property string fontFamily: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
+  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property string sfDir: "file://" + Quickshell.env("HOME") + "/.config/omarchy/assets/macos-sf/"
   readonly property color appleBlue: "#0A84FF"
   readonly property color primaryText: "#FFFFFF"

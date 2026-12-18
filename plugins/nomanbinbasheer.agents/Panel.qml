@@ -24,7 +24,7 @@ Panel {
   readonly property color dim: Qt.rgba(1, 1, 1, 0.72)
   readonly property color surface: Qt.rgba(0.11, 0.16, 0.24, 0.92)
   readonly property color track: Qt.rgba(1, 1, 1, 0.20)
-  readonly property string fontFamily: "Adwaita Sans"
+  readonly property string fontFamily: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property string iconFont: bar ? bar.fontFamily : Style.font.family
 
   // macOS 26 Tahoe Liquid Glass design tokens (matching Control Center)
@@ -1156,7 +1156,7 @@ Panel {
       width: Style.space(30)
       height: Math.max(Style.space(20), parent.height - Style.space(6))
       radius: height / 2
-      color: root.opened ? root.barPillActive : (barBtnMouse.containsMouse ? root.barPillHover : "transparent")
+      color: root.opened ? root.barPillActive : "transparent"
       border.width: root.opened ? 1 : 0
       border.color: Qt.rgba(1, 1, 1, 0.34)
       Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }

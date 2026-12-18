@@ -82,7 +82,7 @@ BarWidget {
   readonly property string mediaArt: activePlayer && activePlayer.trackArtUrl ? String(activePlayer.trackArtUrl) : ""
 
   // macOS 26 Tahoe Liquid Glass Palette
-  readonly property string uiFont: "Adwaita Sans"
+  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property color fg: bar ? bar.barForeground : Commons.Color.foreground
   readonly property color primaryText: "#FFFFFF"
   readonly property color secondaryText: Qt.rgba(1, 1, 1, 0.80)
@@ -651,7 +651,7 @@ BarWidget {
     width: Style.space(30)
     height: Math.max(Style.space(20), parent.height - Style.space(6))
     radius: height / 2
-    color: root.popupOpen ? root.barPillActive : (barMouse.containsMouse ? root.barPillHover : "transparent")
+    color: root.popupOpen ? root.barPillActive : "transparent"
     border.width: root.popupOpen ? 1 : 0
     border.color: Qt.rgba(1, 1, 1, 0.34)
     Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
@@ -1810,11 +1810,24 @@ BarWidget {
 
           Rectangle { width: parent.width; height: 1; color: Qt.rgba(1, 1, 1, 0.16) }
 
+          // Omarchy's network tools, kept from its network panel.
+          Rectangle {
+            width: parent.width; height: Style.space(32); radius: Style.space(10)
+            color: wifiQrMa.containsMouse ? root.glassRowHover : "transparent"
+            Text { anchors.left: parent.left; anchors.leftMargin: Style.space(8); anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: "Share Network with QR Code…"; color: "#FFFFFF"; opacity: 0.9; font.family: root.uiFont; font.pixelSize: Style.space(12.5) }
+            MouseArea { id: wifiQrMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { root.close(); if (root.bar) root.bar.run("omarchy-shell shell summon omarchy.wifiqr '{}'") } }
+          }
+          Rectangle {
+            width: parent.width; height: Style.space(32); radius: Style.space(10)
+            color: wifiSpeedMa.containsMouse ? root.glassRowHover : "transparent"
+            Text { anchors.left: parent.left; anchors.leftMargin: Style.space(8); anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: "Run Speed Test…"; color: "#FFFFFF"; opacity: 0.9; font.family: root.uiFont; font.pixelSize: Style.space(12.5) }
+            MouseArea { id: wifiSpeedMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { root.close(); if (root.bar) root.bar.run("omarchy-shell shell summon omarchy.speedtest '{}'") } }
+          }
           Rectangle {
             width: parent.width; height: Style.space(32); radius: Style.space(10)
             color: wifiSetMa.containsMouse ? root.glassRowHover : "transparent"
             Text { anchors.left: parent.left; anchors.leftMargin: Style.space(8); anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: strings.t("wifiSettings"); color: "#FFFFFF"; opacity: 0.92; font.family: root.uiFont; font.pixelSize: Style.space(12.5) }
-            MouseArea { id: wifiSetMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { root.close(); if (root.bar) root.bar.run("omarchy-shell omarchy.network toggle") } }
+            MouseArea { id: wifiSetMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { root.close(); if (root.bar) root.bar.run("omarchy-shell omarchy.network toggle 2>/dev/null || omarchy-launch-floating-terminal-with-presentation nmtui") } }
           }
         }
 

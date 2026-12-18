@@ -34,7 +34,7 @@ Item {
   property real maxWidth: Style.space(440)
   property var actions: []                   // what the sender put on the wire
 
-  readonly property string uiFont: "Adwaita Sans"
+  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property string sfDir: "file://" + (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/assets/macos-sf/"
 
   // Adaptive dark / light theme detection from Omarchy's active palette
