@@ -16,6 +16,7 @@ USE_AGENTS=1
 PLUGINS_ONLY=0
 NO_RESTART=0
 UPDATE_BUNDLED=0
+LIGHT=0
 
 usage() {
   cat <<'EOF'
@@ -29,6 +30,8 @@ Options:
   --no-agents      Keep stock omarchy.agents instead of the macOS Liquid Glass Agents panel
   --plugins-only   Only update plugins and SF Symbol SVGs (leave shell.json/shell.toml/hyprland.lua untouched)
   --no-restart     Do not reload Hyprland or restart omarchy-shell after installing
+  --light          Lighter Liquid Glass for integrated GPUs: blur size 7 (not 11),
+                   no window shadows
   --update-bundled Also overwrite bundled third-party plugins (e.g. abdullah.*) you
                    already have installed (by default your copies are kept)
   -h, --help       Show this help message
@@ -42,6 +45,7 @@ for arg in "$@"; do
     --plugins-only) PLUGINS_ONLY=1 ;;
     --no-restart)   NO_RESTART=1 ;;
     --update-bundled) UPDATE_BUNDLED=1 ;;
+    --light)        LIGHT=1 ;;
     -h|--help)      usage; exit 0 ;;
     *)
       echo "Unknown option: $arg" >&2
@@ -342,7 +346,13 @@ ok "Updated shell.toml (bar height = 28px)"
 
 # 8. Update Hyprland Liquid Glass blur, traffic-light titlebars, looknfeel, and snapping bindings (idempotent)
 log "Updating Hyprland configs in $HYPR_CFG/"
-python3 - "$HYPR_CFG/hyprland.lua" "$REPO_DIR/hypr/macos-blur.lua" "$HYPR_CFG/looknfeel.lua" "$REPO_DIR/hypr/macos-looknfeel.lua" "$HYPR_CFG/bindings.lua" "$REPO_DIR/hypr/macos-bindings.lua" <<'PYEOF'
+BLUR_SNIPPET="$REPO_DIR/hypr/macos-blur.lua"
+if [[ "$LIGHT" -eq 1 ]]; then
+  BLUR_SNIPPET="$(mktemp)"
+  sed -e 's/size = 11,/size = 7,/' "$REPO_DIR/hypr/macos-blur.lua" \
+    | python3 -c 'import re,sys; sys.stdout.write(re.sub(r"(shadow = \{\s*enabled = )true", r"\1false", sys.stdin.read()))' > "$BLUR_SNIPPET"
+fi
+python3 - "$HYPR_CFG/hyprland.lua" "$BLUR_SNIPPET" "$HYPR_CFG/looknfeel.lua" "$REPO_DIR/hypr/macos-looknfeel.lua" "$HYPR_CFG/bindings.lua" "$REPO_DIR/hypr/macos-bindings.lua" <<'PYEOF'
 import os
 import re
 import sys

@@ -84,6 +84,12 @@ Bundled third-party plugins (`abdullah.*`) that you already have installed are k
 ./install.sh --update-bundled
 ```
 
+On integrated graphics (Intel UHD and similar), `--light` keeps the Liquid Glass look with a cheaper blur (size 7 instead of 11) and no window shadows:
+
+```bash
+./install.sh --light
+```
+
 ### Uninstall / Revert to Stock Omarchy
 
 ```bash
