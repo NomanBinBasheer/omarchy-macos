@@ -1004,7 +1004,7 @@ Panel {
       width: Style.space(28)
       height: Math.max(Style.space(20), parent.height - Style.space(6))
       radius: height / 2
-      color: root.opened ? root.barPillActive : (barMa.containsMouse ? root.barPillHover : "transparent")
+      color: root.opened ? root.barPillActive : "transparent"
       border.width: root.opened ? 1 : 0
       border.color: Qt.rgba(1, 1, 1, 0.32)
       Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }

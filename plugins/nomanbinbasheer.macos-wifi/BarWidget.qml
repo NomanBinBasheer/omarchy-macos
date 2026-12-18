@@ -253,7 +253,7 @@ BarWidget {
     width: Style.space(28)
     height: Math.max(Style.space(20), parent.height - Style.space(6))
     radius: height / 2
-    color: (root.popupOpen || barMa.containsMouse) ? root.pillHover : "transparent"
+    color: (root.popupOpen) ? root.pillHover : "transparent"
     border.width: root.popupOpen ? 1 : 0
     border.color: Qt.rgba(1, 1, 1, 0.32)
     Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }

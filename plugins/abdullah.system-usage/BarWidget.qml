@@ -348,7 +348,7 @@ BarWidget {
     Rectangle {
       anchors.fill: parent
       radius: Style.space(6)
-      color: root.opened ? root.barPillActive : (activityMa.containsMouse ? root.barPillHover : "transparent")
+      color: root.opened ? root.barPillActive : "transparent"
       border.width: root.opened ? 1 : 0
       border.color: Qt.rgba(1, 1, 1, 0.28)
       Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }

@@ -95,7 +95,7 @@ BarWidget {
     width: Style.space(32)
     height: Math.max(Style.space(20), parent.height - Style.space(6))
     radius: Style.space(6)
-    color: (root.popupOpen || root.aboutOpen) ? root.barPillActive : (barMouse.containsMouse ? root.barPillHover : "transparent")
+    color: (root.popupOpen || root.aboutOpen) ? root.barPillActive : "transparent"
     Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
     Image {

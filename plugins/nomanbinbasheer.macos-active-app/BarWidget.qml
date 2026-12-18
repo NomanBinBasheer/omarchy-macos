@@ -160,7 +160,7 @@ BarWidget {
       width: Math.min(Style.space(180), Math.ceil(appText.implicitWidth) + Style.space(16))
       height: Math.max(Style.space(20), parent.height - Style.space(6))
       radius: Style.space(6)
-      color: (root.activeMenu === "app" || appMa.containsMouse) ? root.pillHover : "transparent"
+      color: (root.activeMenu === "app") ? root.pillHover : "transparent"
       Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
       Text {
@@ -185,7 +185,7 @@ BarWidget {
       width: Math.ceil(fileText.implicitWidth) + Style.space(16)
       height: Math.max(Style.space(20), parent.height - Style.space(6))
       radius: Style.space(6)
-      color: (root.activeMenu === "file" || fileMa.containsMouse) ? root.pillHover : "transparent"
+      color: (root.activeMenu === "file") ? root.pillHover : "transparent"
       Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
       Text {
@@ -208,7 +208,7 @@ BarWidget {
       width: Math.ceil(windowText.implicitWidth) + Style.space(16)
       height: Math.max(Style.space(20), parent.height - Style.space(6))
       radius: Style.space(6)
-      color: (root.activeMenu === "window" || windowMa.containsMouse) ? root.pillHover : "transparent"
+      color: (root.activeMenu === "window") ? root.pillHover : "transparent"
       Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
       Text {
