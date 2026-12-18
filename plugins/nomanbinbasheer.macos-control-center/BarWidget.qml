@@ -82,7 +82,7 @@ BarWidget {
   readonly property string mediaArt: activePlayer && activePlayer.trackArtUrl ? String(activePlayer.trackArtUrl) : ""
 
   // macOS 26 Tahoe Liquid Glass Palette
-  readonly property string uiFont: "Adwaita Sans"
+  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property color fg: bar ? bar.barForeground : Commons.Color.foreground
   readonly property color primaryText: "#FFFFFF"
   readonly property color secondaryText: Qt.rgba(1, 1, 1, 0.80)

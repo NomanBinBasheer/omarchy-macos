@@ -24,7 +24,7 @@ Panel {
 
   // macOS 26 Tahoe Liquid Glass design tokens
   readonly property string sfDir: "file://" + (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/assets/macos-sf/"
-  readonly property string uiFont: "Adwaita Sans"
+  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property color appleBlue: "#0A84FF"
   readonly property color appleCyan: "#64D2FF"
   readonly property color appleAmber: "#FF9F0A"

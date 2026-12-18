@@ -113,7 +113,7 @@ Panel {
   readonly property color dim: Qt.rgba(1, 1, 1, 0.74)
   readonly property color fainter: Qt.rgba(1, 1, 1, 0.52)
   readonly property color daylightMarker: "#FFD60A"
-  readonly property string fontFamily: "Adwaita Sans"
+  readonly property string fontFamily: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property color barPillHover: Qt.rgba(1, 1, 1, 0.14)
   readonly property color barPillActive: Qt.rgba(1, 1, 1, 0.22)
 

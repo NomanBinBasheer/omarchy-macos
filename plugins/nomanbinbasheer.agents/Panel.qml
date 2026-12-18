@@ -24,7 +24,7 @@ Panel {
   readonly property color dim: Qt.rgba(1, 1, 1, 0.72)
   readonly property color surface: Qt.rgba(0.11, 0.16, 0.24, 0.92)
   readonly property color track: Qt.rgba(1, 1, 1, 0.20)
-  readonly property string fontFamily: "Adwaita Sans"
+  readonly property string fontFamily: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property string iconFont: bar ? bar.fontFamily : Style.font.family
 
   // macOS 26 Tahoe Liquid Glass design tokens (matching Control Center)

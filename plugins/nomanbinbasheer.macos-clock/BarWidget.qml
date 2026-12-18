@@ -16,7 +16,7 @@ BarWidget {
   property int viewYear: now.getFullYear()
   property int viewMonth: now.getMonth()
 
-  readonly property string uiFont: "Adwaita Sans"
+  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property color fg: bar ? bar.barForeground : Commons.Color.foreground
   readonly property color popupBg: Commons.Color.popups.background
   readonly property bool isDark: (popupBg.r * 0.299 + popupBg.g * 0.587 + popupBg.b * 0.114) < 0.5

@@ -16,7 +16,7 @@ BarWidget {
   property int highlightedIndex: -1
 
   readonly property string sfDir: "file://" + Quickshell.env("HOME") + "/.config/omarchy/assets/macos-sf/"
-  readonly property string uiFont: "Adwaita Sans"
+  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property color fg: bar ? bar.barForeground : Commons.Color.foreground
   readonly property bool fgIsLight: (fg.r * 0.299 + fg.g * 0.587 + fg.b * 0.114) >= 0.5
   readonly property color primaryText: "#FFFFFF"

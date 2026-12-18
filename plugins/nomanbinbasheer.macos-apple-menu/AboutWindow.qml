@@ -47,7 +47,7 @@ PanelWindow {
   property string updatedFull: ""
   property bool copiedFlash: false
 
-  readonly property string uiFont: "Adwaita Sans"
+  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property color primaryText: "#FFFFFF"
   readonly property color secondaryText: Qt.rgba(1, 1, 1, 0.72)
   readonly property color tertiaryText: Qt.rgba(1, 1, 1, 0.48)
