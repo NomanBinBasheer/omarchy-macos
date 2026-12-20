@@ -1,0 +1,244 @@
+#!/bin/sh
+# Hotspot-aware, fast `omarchy-network-wifi connect`, used by the network panel.
+# Takes the same arguments: [--password-stdin|--identity X] [--hidden]
+# [--interface IF] -- SSID. The passphrase arrives on stdin.
+#
+# 1. The laptop hotspot (create_ap) pins the Wi-Fi card to one channel, so a
+#    network on any other channel can't be joined while it runs: pause it,
+#    connect, then bring it back on the new network's channel.
+# 2. Skip the ~2s full scan: the scan cache already knows the network's
+#    channel, so the profile is pinned to it for this one activation (the
+#    supplicant probes a single channel) and unpinned right after. Works for
+#    saved networks and for new WPA/WPA2/WPA3 ones with a passphrase.
+# 3. Fail fast: if the access point rejects authentication or association
+#    (a full hotspot, a blocked device), stop within a second instead of
+#    letting NetworkManager retry for 25s.
+# Anything this can't speed up goes to omarchy-network-wifi as before.
+
+REFUSED_MSG="Error: The hotspot refused the connection. It may be full or blocking this laptop."
+
+# Optional: a create_ap hotspot controlled by `hotspot-ctl` (pause/resume).
+hotspot_ctl=$(command -v hotspot-ctl 2>/dev/null || { [ -x "$HOME/.local/bin/hotspot-ctl" ] && echo "$HOME/.local/bin/hotspot-ctl"; })
+paused=0
+resume() { [ "$paused" = 1 ] && setsid -f "$hotspot_ctl" resume >/dev/null 2>&1; paused=0; }
+
+# The panel's Cancel sends SIGTERM here. Pass it on to the running child
+# (omarchy-network-wifi rolls back what it started), then bring the hotspot
+# back. Children run in the background so the trap fires at once; fd 3 is
+# what they read as stdin.
+exec 3<&0
+child=""; iwpid=""; evfile=""; errf=""
+cleanup_watch() {
+  [ -n "$iwpid" ] && kill "$iwpid" 2>/dev/null; iwpid=""
+  [ -n "$evfile" ] && rm -f "$evfile"; evfile=""
+}
+trap '[ -n "$child" ] && kill "$child" 2>/dev/null; cleanup_watch; [ -n "$errf" ] && rm -f "$errf"; resume; exit 143' TERM INT
+
+# Run a command while watching the radio for an outright rejection by the
+# access point. Returns 99 when it refused us.
+watch_rejects=1
+run() {
+  refused=0
+  if [ "$watch_rejects" = 1 ] && command -v iw >/dev/null; then
+    evfile=$(mktemp)
+    iw event -t > "$evfile" 2>/dev/null & iwpid=$!
+  fi
+  "$@" <&3 & child=$!
+  while kill -0 "$child" 2>/dev/null; do
+    if [ -n "$evfile" ] && grep -qE ": $iface \(phy #[0-9]+\): (auth|assoc) .*status: [1-9]" "$evfile"; then
+      refused=1
+      kill "$child" 2>/dev/null
+      break
+    fi
+    sleep 0.2
+  done
+  wait "$child"; rc=$?; child=""
+  cleanup_watch
+  [ "$refused" = 1 ] && return 99
+  return $rc
+}
+
+# ---- arguments ----
+ssid=""; iface=""; pwstdin=0; identity=0; hidden=0; after=0; prev=""
+for a in "$@"; do
+  if [ "$after" = 1 ]; then ssid="$a"
+  else
+    case "$a" in
+      --) after=1 ;;
+      --password-stdin) pwstdin=1 ;;
+      --password|--identity) identity=1 ;;  # left to omarchy-network-wifi as-is
+      --hidden) hidden=1 ;;
+    esac
+    [ "$prev" = "--interface" ] && iface="$a"
+  fi
+  prev="$a"
+done
+[ -n "$iface" ] || iface=$(nmcli -t -f DEVICE,TYPE device | awk -F: '$2=="wifi"{print $1; exit}')
+
+if [ -n "$hotspot_ctl" ] && pgrep -f '[/]usr/bin/create_ap' >/dev/null; then
+  "$hotspot_ctl" pause && paused=1
+fi
+
+finish() { [ -n "$errf" ] && rm -f "$errf"; resume; exit "$1"; }
+
+stop_activation() {
+  c=$(nmcli -g GENERAL.CON-UUID device show "$iface" 2>/dev/null)
+  [ -n "$c" ] && nmcli connection down uuid "$c" >/dev/null 2>&1
+}
+
+fallback() {
+  # Hand over to omarchy-network-wifi. If we already read the passphrase,
+  # give it back on fd 3 through a here-doc (never argv).
+  if [ "$pwread" = 1 ]; then
+    exec 3<<EOF
+$pw
+EOF
+  fi
+  run omarchy-network-wifi connect "$@"
+  rc=$?
+  if [ "$rc" = 99 ]; then
+    stop_activation
+    echo "$REFUSED_MSG" >&2
+    rc=1
+  fi
+  finish "$rc"
+}
+
+pwread=0; pw=""
+# Enterprise, or no SSID: straight to omarchy-network-wifi.
+if [ "$identity" = 1 ] || [ -z "$ssid" ]; then fallback "$@"; fi
+
+if [ "$pwstdin" = 1 ]; then
+  IFS= read -r pw <&3 || true
+  pwread=1
+fi
+
+pw_fallback() {
+  if [ "$hidden" = 1 ]; then fallback --password-stdin --hidden --interface "$iface" -- "$ssid"
+  else fallback --password-stdin --interface "$iface" -- "$ssid"; fi
+}
+
+# ---- what we know about the network ----
+uuids=$(nmcli -t -f UUID,TYPE con show | awk -F: '$2=="802-11-wireless"{print $1}')
+uuid=""
+if [ -n "$uuids" ]; then
+  # Output: uuid line, ssid line, blank line per profile.
+  uuid=$(nmcli -t -g connection.uuid,802-11-wireless.ssid con show $uuids 2>/dev/null |
+    awk -v s="$ssid" 'NR%3==1{u=$0} NR%3==2 && $0==s {print u; exit}')
+fi
+
+# Strongest cached BSS: channel and security. SSID is the last field so its
+# escaped colons don't shift the others.
+esc=$(printf '%s' "$ssid" | sed 's/\\/\\\\/g; s/:/\\:/g')
+bss=$(nmcli -t -f CHAN,SIGNAL,SECURITY,SSID dev wifi list ifname "$iface" --rescan no 2>/dev/null |
+  awk -F: -v s="$esc" '{ssid=substr($0, length($1)+length($2)+length($3)+4)}
+    ssid==s && $2>best {best=$2; c=$1; sec=$3} END{if (c) printf "%s\t%s\n", c, sec}')
+chan=$(printf '%s' "$bss" | cut -f1)
+sec=$(printf '%s' "$bss" | cut -f2)
+if [ -z "$chan" ]; then
+  if [ "$pwread" = 1 ]; then pw_fallback; else fallback "$@"; fi
+fi
+if [ "$chan" -le 14 ]; then band=bg; else band=a; fi
+
+old_band=""
+if [ -n "$uuid" ]; then
+  old_band=$(nmcli -g 802-11-wireless.band con show uuid "$uuid")
+  # A user-pinned band that excludes this channel: don't fight it.
+  if [ -n "$old_band" ] && [ "$old_band" != "$band" ]; then
+    if [ "$pwread" = 1 ]; then pw_fallback; else fallback "$@"; fi
+  fi
+fi
+
+pin()   { nmcli con modify uuid "$1" 802-11-wireless.band "$band" 802-11-wireless.channel "$chan" ipv4.dad-timeout 0; }
+unpin() { nmcli con modify uuid "$1" 802-11-wireless.channel "" 802-11-wireless.band "$old_band" >/dev/null 2>&1; }
+
+errf=$(mktemp)
+
+# ---- saved network, no new passphrase ----
+if [ "$pwread" = 0 ]; then
+  [ -n "$uuid" ] || fallback "$@"
+  pin "$uuid" || fallback "$@"
+  run nmcli --wait 6 con up uuid "$uuid" ifname "$iface" >/dev/null 2>"$errf"
+  rc=$?
+  unpin "$uuid"
+  if [ "$rc" = 0 ]; then echo "Connected to $ssid"; finish 0; fi
+  if [ "$rc" = 99 ]; then stop_activation; echo "$REFUSED_MSG" >&2; finish 1; fi
+  fallback "$@"
+fi
+
+# ---- passphrase (a new network, or a new password for a saved one) ----
+len=${#pw}
+case "$sec" in
+  *WPA2*|*WPA1*) km=wpa-psk ;;
+  *WPA3*|*SAE*)  km=sae ;;
+  *)             km="" ;;
+esac
+if [ -z "$km" ] || [ "$len" -lt 8 ] || [ "$len" -gt 63 ]; then pw_fallback; fi
+# On WPA3 (SAE) a wrong password is itself an auth rejection, so only treat
+# rejections as "refused" on WPA/WPA2 networks.
+[ "$km" = sae ] && watch_rejects=0
+
+created=0; prev_km=""; old_psk=""
+if [ -z "$uuid" ]; then
+  uuid=$(cat /proc/sys/kernel/random/uuid)
+  if [ "$hidden" = 1 ]; then
+    nmcli connection add type wifi ifname "$iface" con-name "$ssid" ssid "$ssid" connection.uuid "$uuid" \
+      connection.autoconnect no wifi-sec.key-mgmt "$km" 802-11-wireless.hidden yes >/dev/null 2>"$errf" || pw_fallback
+  else
+    nmcli connection add type wifi ifname "$iface" con-name "$ssid" ssid "$ssid" connection.uuid "$uuid" \
+      connection.autoconnect no wifi-sec.key-mgmt "$km" >/dev/null 2>"$errf" || pw_fallback
+  fi
+  created=1
+else
+  # Keep the current passphrase, so a wrong new one doesn't lose it.
+  old_psk=$(nmcli -s -g 802-11-wireless-security.psk con show uuid "$uuid" 2>/dev/null)
+  cur_km=$(nmcli -g 802-11-wireless-security.key-mgmt con show uuid "$uuid")
+  if [ "$cur_km" != "$km" ]; then
+    prev_km=$cur_km
+    nmcli connection modify uuid "$uuid" wifi-sec.key-mgmt "$km" >/dev/null 2>&1
+  fi
+fi
+
+undo() {
+  if [ "$created" = 1 ]; then
+    nmcli connection delete uuid "$uuid" >/dev/null 2>&1
+  else
+    unpin "$uuid"
+    [ -n "$prev_km" ] && nmcli connection modify uuid "$uuid" wifi-sec.key-mgmt "$prev_km" >/dev/null 2>&1
+    [ -n "$old_psk" ] && printf 'set wifi-sec.psk %s\nsave\nquit\n' "$old_psk" | nmcli connection edit uuid "$uuid" >/dev/null 2>&1
+  fi
+}
+
+# The secret goes over stdin to `nmcli connection edit`, never argv.
+out=$(printf 'set wifi-sec.psk %s\nsave\nquit\n' "$pw" | nmcli connection edit uuid "$uuid" 2>&1)
+if printf '%s\n' "$out" | grep -q '^Error:'; then
+  undo
+  printf '%s\n' "$out" | grep '^Error:' >&2
+  finish 1
+fi
+
+pin "$uuid"
+run nmcli --wait 8 con up uuid "$uuid" ifname "$iface" >/dev/null 2>"$errf"
+rc=$?
+unpin "$uuid"
+
+if [ "$rc" = 0 ]; then
+  [ "$created" = 1 ] && nmcli connection modify uuid "$uuid" connection.autoconnect yes >/dev/null 2>&1
+  echo "Connected to $ssid"
+  finish 0
+fi
+if [ "$rc" = 99 ]; then
+  stop_activation; undo
+  echo "$REFUSED_MSG" >&2
+  finish 1
+fi
+if grep -q "Secrets were required" "$errf"; then
+  # Wrong passphrase: say so, so the panel asks again.
+  stop_activation; undo
+  cat "$errf" >&2
+  finish 1
+fi
+# Not on that channel after all, a timeout, anything else: undo and take
+# the full-scan route.
+stop_activation; undo
+pw_fallback

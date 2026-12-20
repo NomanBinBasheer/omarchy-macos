@@ -13,6 +13,13 @@ A **macOS 26 Tahoe (Liquid Glass)** desktop transformation for **Omarchy 4.6+** 
 - **macOS Spaces** (`nomanbinbasheer.macos-workspaces`) — Frosted glass pill for the active workspace and minimal dots for empty spaces (scroll to switch, click active pill to cycle layout).
 - **AI Agents Liquid Glass Panel** (`nomanbinbasheer.agents`) — Apple Intelligence SF Symbols `sparkles` menu bar icon and floating Liquid Glass usage/limits panel.
 - **macOS Wi-Fi** (`nomanbinbasheer.macos-wifi`) — Exact 3-bar SF Symbols Wi-Fi icon with a frosted Liquid Glass live network scanner, signal indicators, 1-click reconnect, and inline password prompt.
+- **macOS Network panel** (`abdullah.network`, opt-in with `./install.sh --wifi-panel`) — Full Wi-Fi panel in place of the compact picker:
+  - **Search:** cached list on open, a real scan on every open (and on hovering the icon), a ↻ button that spins until NetworkManager finishes, and a rescan when the radio comes back.
+  - **Joining:** ~0.4 s joins to saved networks and ~1–2 s to new ones (it targets the channel already in the scan cache instead of scanning everything). If an access point refuses the laptop, it fails within a second rather than after 25.
+  - **Errors and control:** honest messages (wrong password / out of range / refused / no response), Cancel (✕ or Esc), and click-to-switch while connecting.
+  - **Network details:** per-network `Saved · 72% · 2.4 GHz`, right-click to change a saved password, and *Other Network…* for hidden SSIDs.
+  - **When things go wrong:** clear Wi-Fi-off / no-networks / adapter-missing states with one-click fixes, and a `wifi-watchdog` user service that notifies on drops and rejoins the best saved network.
+  - Helpers live in `bin/wifi-connect`, `bin/wifi-recover` and `bin/wifi-watchdog`.
 - **macOS Battery Capsule** (`nomanbinbasheer.macos-battery`) — Horizontal battery capsule with live fill, charging indicator, optional `%` (right-click to toggle), and Liquid Glass power mode switcher.
 - **Spotlight Search** (`nomanbinbasheer.macos-spotlight`) — Vector magnifying glass toggling the Omarchy launcher.
 - **macOS 26 Tahoe Control Center** (`nomanbinbasheer.macos-control-center`) — Independent floating Liquid Glass capsules & circles with Fresnel specular rims, exact Apple SF Symbols (`switch.2`, `wifi`, `bluetooth`, `sun.min/max`, `speaker.wave.3`, `airplayaudio`, `backward/play/forward.fill`), and in-place drill-down pickers for **Wi-Fi**, **Bluetooth**, **Sound (Output/Input)**, and **Display**, plus **Night Shift**, **Focus / DND**, **Capture**, and **Now Playing (MPRIS)**.
@@ -70,6 +77,12 @@ What `./install.sh` does safely:
 cd omarchy-macos
 git pull
 ./install.sh
+```
+
+To use the full `abdullah.network` Wi-Fi panel instead of the compact `macos-wifi` picker (a plain re-run keeps whichever is already on your bar):
+
+```bash
+./install.sh --wifi-panel
 ```
 
 Or to update only plugins and icons without touching `shell.json`/`hyprland.lua`:

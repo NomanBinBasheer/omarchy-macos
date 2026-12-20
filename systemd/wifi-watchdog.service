@@ -1,0 +1,11 @@
+[Unit]
+Description=Notify on Wi-Fi drops and rejoin the best saved network
+After=graphical-session.target NetworkManager.service
+
+[Service]
+ExecStart=%h/.config/omarchy/bin/wifi-watchdog
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

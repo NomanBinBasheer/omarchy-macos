@@ -1,0 +1,54 @@
+#!/bin/sh
+# Notices when Wi-Fi drops on its own, says so, and nudges NetworkManager to
+# rejoin the best saved network in range. Runs as the wifi-watchdog user
+# service (systemd/wifi-watchdog.service). Leaves alone what the user did on purpose: the network panel
+# writes $MARK when you disconnect or cancel, and a radio switched off is off.
+iface=$(nmcli -t -f DEVICE,TYPE device | awk -F: '$2=="wifi"{print $1; exit}')
+[ -n "$iface" ] || iface=wlan0
+MARK="${XDG_RUNTIME_DIR:-/tmp}/wifi-user-disconnect"
+# Optional: a create_ap hotspot controlled by `hotspot-ctl` (pause/resume).
+hotspot_ctl=$(command -v hotspot-ctl 2>/dev/null || { [ -x "$HOME/.local/bin/hotspot-ctl" ] && echo "$HOME/.local/bin/hotspot-ctl"; })
+last_ssid=""; last_try=0; dropped=0
+
+notify() { notify-send -a "Wi-Fi" -i network-wireless "$@" 2>/dev/null; }
+state()  { nmcli -g GENERAL.STATE device show "$iface" 2>/dev/null | cut -d' ' -f1; }
+user_did_it() {
+  [ "$(nmcli radio wifi 2>/dev/null)" = enabled ] || return 0
+  [ -f "$MARK" ] || return 1
+  [ $(( $(date +%s) - $(stat -c %Y "$MARK") )) -lt 60 ]
+}
+
+handle_drop() {
+  # A network switch passes through "disconnected" for a moment; wait.
+  sleep 5
+  st=$(state)
+  [ "$st" = 30 ] || return          # 30 = disconnected; anything else is in progress or fine
+  user_did_it && return
+  now=$(date +%s)
+  [ $((now - last_try)) -lt 60 ] && return   # one nudge a minute at most
+  last_try=$now
+  dropped=1
+  notify "Wi-Fi disconnected" "${last_ssid:+Lost $last_ssid. }Reconnecting to the best saved network…"
+  # The laptop hotspot pins the card to its channel; step it aside first.
+  paused=0
+  if [ -n "$hotspot_ctl" ] && pgrep -f '[/]usr/bin/create_ap' >/dev/null; then "$hotspot_ctl" pause && paused=1; fi
+  nmcli --wait 20 device connect "$iface" >/dev/null 2>&1 || {
+    notify "Wi-Fi still disconnected" "No saved network answered. Open the Wi-Fi panel to pick one."
+    dropped=0
+  }
+  [ "$paused" = 1 ] && setsid -f "$hotspot_ctl" resume >/dev/null 2>&1
+}
+
+# Seed the current network.
+[ "$(state)" = 100 ] && last_ssid=$(nmcli -g GENERAL.CONNECTION device show "$iface")
+
+nmcli device monitor "$iface" 2>/dev/null | while IFS= read -r line; do
+  case "$line" in
+    *": connected"*)
+      ssid=$(nmcli -g GENERAL.CONNECTION device show "$iface")
+      if [ "$dropped" = 1 ]; then notify "Wi-Fi reconnected" "Connected to $ssid"; dropped=0; fi
+      last_ssid=$ssid ;;
+    *": disconnected"*|*": unavailable"*)
+      handle_drop ;;
+  esac
+done

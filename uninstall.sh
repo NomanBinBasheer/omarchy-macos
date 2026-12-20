@@ -63,12 +63,19 @@ for p in \
   nomanbinbasheer.macos-workspaces \
   nomanbinbasheer.macos-world-clock \
   nomanbinbasheer.menu \
-  nomanbinbasheer.notifications
+  nomanbinbasheer.notifications \
+  abdullah.network
 do
   rm -rf "$PLUGINS_DST/$p"
 done
 rm -rf "$OMARCHY_CFG/assets/macos-sf"
 rm -f "$OMARCHY_CFG/bin/macos-window-snap" "$OMARCHY_CFG/bin/macos-inline-lights-state"
+if command -v systemctl >/dev/null 2>&1 && [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/wifi-watchdog.service" ]]; then
+  systemctl --user disable --now wifi-watchdog.service >/dev/null 2>&1 || true
+  rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/wifi-watchdog.service"
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
+fi
+rm -f "$OMARCHY_CFG/bin/wifi-connect" "$OMARCHY_CFG/bin/wifi-recover" "$OMARCHY_CFG/bin/wifi-watchdog"
 ok "Removed plugins, helper scripts, and assets (MacTahoe icon theme left untouched in ~/.local/share/icons/)"
 
 if command -v hyprctl >/dev/null 2>&1; then
