@@ -6,11 +6,25 @@
 iface=$(nmcli -t -f DEVICE,TYPE device | awk -F: '$2=="wifi"{print $1; exit}')
 [ -n "$iface" ] || iface=wlan0
 MARK="${XDG_RUNTIME_DIR:-/tmp}/wifi-user-disconnect"
-# Optional: a create_ap hotspot controlled by `hotspot-ctl` (pause/resume).
-hotspot_ctl=$(command -v hotspot-ctl 2>/dev/null || { [ -x "$HOME/.local/bin/hotspot-ctl" ] && echo "$HOME/.local/bin/hotspot-ctl"; })
 last_ssid=""; last_try=0; dropped=0
 
 notify() { notify-send -a "Wi-Fi" -i network-wireless "$@" 2>/dev/null; }
+here=$(dirname "$(readlink -f "$0")")
+
+# Saved networks that are in range right now, strongest first (at most 3).
+# A plain `nmcli device connect` can't do this for Wi-Fi: with no access
+# point named it fails ("A 'wireless' setting is required").
+saved_in_range() {
+  uuids=$(nmcli -t -f UUID,TYPE con show | awk -F: '$2=="802-11-wireless"{print $1}')
+  [ -n "$uuids" ] || return
+  saved=$(nmcli -t -g 802-11-wireless.ssid con show $uuids 2>/dev/null | grep -v '^$')
+  nmcli -t -f SIGNAL,SSID dev wifi list ifname "$iface" --rescan yes 2>/dev/null |
+    sort -t: -k1,1nr |
+    while IFS= read -r l; do
+      s=$(printf '%s' "${l#*:}" | sed 's/\\:/:/g; s/\\\\/\\/g')
+      [ -n "$s" ] && printf '%s\n' "$saved" | grep -qxF -- "$s" && printf '%s\n' "$s"
+    done | awk '!seen[$0]++' | head -3
+}
 state()  { nmcli -g GENERAL.STATE device show "$iface" 2>/dev/null | cut -d' ' -f1; }
 user_did_it() {
   [ "$(nmcli radio wifi 2>/dev/null)" = enabled ] || return 0
@@ -29,14 +43,17 @@ handle_drop() {
   last_try=$now
   dropped=1
   notify "Wi-Fi disconnected" "${last_ssid:+Lost $last_ssid. }Reconnecting to the best saved network…"
-  # The laptop hotspot pins the card to its channel; step it aside first.
-  paused=0
-  if [ -n "$hotspot_ctl" ] && pgrep -f '[/]usr/bin/create_ap' >/dev/null; then "$hotspot_ctl" pause && paused=1; fi
-  nmcli --wait 20 device connect "$iface" >/dev/null 2>&1 || {
+  # wifi-connect joins on the cached channel and steps a laptop hotspot
+  # aside itself.
+  joined=0
+  for ssid in $(saved_in_range | sed 's/ /\x01/g'); do
+    ssid=$(printf '%s' "$ssid" | sed 's/\x01/ /g')
+    if "$here/wifi-connect" --interface "$iface" -- "$ssid" </dev/null >/dev/null 2>&1; then joined=1; break; fi
+  done
+  if [ "$joined" = 0 ]; then
     notify "Wi-Fi still disconnected" "No saved network answered. Open the Wi-Fi panel to pick one."
     dropped=0
-  }
-  [ "$paused" = 1 ] && setsid -f "$hotspot_ctl" resume >/dev/null 2>&1
+  fi
 }
 
 # Seed the current network.
