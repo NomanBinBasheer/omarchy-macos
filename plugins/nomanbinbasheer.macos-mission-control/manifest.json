@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "nomanbinbasheer.macos-mission-control",
+  "name": "macOS Mission Control",
+  "version": "1.0.0",
+  "author": "Noman Bin Basheer",
+  "description": "Mission Control and App Exposé that follow your fingers, with a Spaces bar on every screen",
+  "kinds": ["overlay"],
+  "keepLoaded": true,
+  "entryPoints": { "overlay": "MissionControl.qml" }
+}

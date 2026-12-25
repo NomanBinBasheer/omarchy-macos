@@ -44,6 +44,12 @@ end
 o.rebind("SUPER + SHIFT + F", "File manager", "tahoe-finder")
 o.rebind("SUPER + ALT + SHIFT + F", "File manager (cwd)", 'tahoe-finder "$(omarchy-cmd-terminal-cwd)"')
 
+-- Mission Control and App Exposé (the keyboard side; three fingers up and down on the
+-- trackpad are set by the plugin's setup.sh)
+o.bind("SUPER + F3", "Mission Control", hl.dsp.global("missioncontrol:toggle"))
+o.bind("XF86LaunchA", "Mission Control", hl.dsp.global("missioncontrol:toggle"))
+o.bind("SUPER + CTRL + F3", "App Exposé", hl.dsp.global("missioncontrol:expose"))
+
 -- On floating workspaces, use macOS Fill/Zoom instead of Hyprland's maximized state
 -- so overlapping floating windows never trap focus underneath allowedOverFullscreen windows.
 o.rebind("SUPER + ALT + F", "Full width", function()
