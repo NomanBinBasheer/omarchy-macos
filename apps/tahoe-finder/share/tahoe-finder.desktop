@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+GenericName=Finder
+Comment=Browse, preview and organize files with macOS 26 Tahoe Liquid Glass
+Keywords=folder;file manager;explorer;finder;browse;files;
+Exec=tahoe-finder %U
+Icon=folio
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+StartupWMClass=tahoe-finder

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Finder
+Comment=macOS 26 Tahoe Open and Save dialogs for all apps
+Exec=tahoe-finder chooser
+Icon=folio
+Terminal=false
+NoDisplay=true
+StartupWMClass=tahoe-finder-chooser
