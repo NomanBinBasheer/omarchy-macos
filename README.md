@@ -35,6 +35,54 @@ A **macOS 26 Tahoe (Liquid Glass)** desktop transformation for **Omarchy 4.6+** 
 - **macOS 26 Tahoe Liquid Glass Notifications** (`nomanbinbasheer.notifications`) — Translucent frosted Liquid Glass notification banners with diagonal Fresnel catchlight rim, Apple app icons, grouped stacks, inline actions, Do Not Disturb, and history (paired with Hyprland `omarchy-notifications` layer blur).
 - **macOS Sequoia/Tahoe Window Snapping** (`bin/macos-window-snap`, `hypr/macos-bindings.lua`) — Full Window menu integration plus `Ctrl + Alt + Left/Right` (50/60/40% snap cycle), `Ctrl + Alt + Up/Return` (Fill/Zoom), `Ctrl + Alt + Down/C` (Center), and `Ctrl + Alt + P` (Tile two windows side-by-side).
 
+### Mission Control & App Exposé (`nomanbinbasheer.macos-mission-control`)
+
+Swipe up with three fingers and your windows spread out so you can see all of them, following your fingers the whole way. Stop halfway, change your mind, flick it: it moves like the Mac's.
+
+| Do this | To |
+| --- | --- |
+| Three fingers up, or `Super + F3` | Open Mission Control |
+| Three fingers down, or `Super + Ctrl + F3` | App Exposé: only the windows of the app you are in, minimized ones included |
+| Three fingers sideways while it is open | Go to the next or previous desktop |
+| Click a window | Go to it |
+| Start typing | Narrow the windows down by name; arrows and `Return` pick one |
+| Drag a window onto a desktop, or another screen | Move it there |
+| `+` and `✕` in the Spaces bar | Add or remove a desktop |
+| Three fingers down, `Esc`, or a click on the wallpaper | Back to where you were |
+
+The desktops along the top show live previews and are numbered like `Super + 1…9`. As always in Hyprland, a desktop you add with `+` goes away again if you leave it empty.
+
+A small Hyprland plugin makes the swipe follow your fingers. `install.sh` builds it on your machine, and it is built again by itself after a Hyprland update. If it cannot be built, the swipes and keys still work, but it opens in one motion.
+
+To take the swipes back without uninstalling, run `~/.config/omarchy/plugins/nomanbinbasheer.macos-mission-control/setup.sh off`.
+
+The gesture engine comes from [omarchy-liftoff](https://github.com/itskaitou/omarchy-liftoff) by itskaitou (MIT, see `LICENSE.liftoff` in the plugin). The Mac look, the window layout and the Spaces bar are written for this repo.
+
+### Finder (`apps/tahoe-finder`)
+A Tahoe-style file manager, built from source by `install.sh` and set as the default for folders and the file chooser. Open it with `Super + Shift + F`.
+
+### AirPods (`nomanbinbasheer.macos-airpods`)
+Battery for each bud and the case, listening modes and Conversation Awareness in the menu bar, plus a battery section in Control Center.
+
+To connect as soon as the case is opened, BlueZ needs its experimental features. That is a system setting, so `install.sh` leaves it to you:
+
+```bash
+sudo install -Dm644 extras/airpods/bluetooth-experimental.conf /etc/systemd/system/bluetooth.service.d/macos-airpods.conf
+sudo systemctl daemon-reload && sudo systemctl restart bluetooth
+```
+
+### Google Chrome's buttons on the left
+Chrome takes the side of its window buttons from the GTK settings. `install.sh` adds a wrapper that changes that for Chrome alone.
+
+### Lock screen (optional)
+`./install.sh --with-lock` adds a lock screen that can unlock as soon as the password is complete, without `Return`. Tell it how many characters that is, here 12:
+
+```bash
+echo '{"autoSubmitLength": 12}' > ~/.config/omarchy/lock-auto-submit.json && chmod 600 ~/.config/omarchy/lock-auto-submit.json
+```
+
+It is off by default because that file gives away the length of your password. After two wrong tries in a row it waits for `Return` again.
+
 ### Visual Polish & Assets
 - **Apple SF Symbols SVG Library** (`assets/macos-sf/`) — Crisp vector SF Symbols and multi-color Apple Weather SVGs shared across every top bar icon, Control Center, Wi-Fi picker, Agents, Weather, World Clock, Superwhisper, System Usage, and Prayer Times.
 
@@ -44,6 +92,7 @@ A **macOS 26 Tahoe (Liquid Glass)** desktop transformation for **Omarchy 4.6+** 
 
 - **Omarchy `4.6.0` or newer**
 - `git`, `python3`, `rsync` (optional, falls back to `cp`)
+- `cmake` and a C++ compiler for the Finder and the Mission Control swipes (without them, both are skipped or fall back)
 
 ---
 
@@ -62,7 +111,8 @@ What `./install.sh` does safely:
 4. Installs the [MacTahoe icon theme](https://github.com/vinceliuice/MacTahoe-icon-theme) into `~/.local/share/icons/MacTahoe` (pass `--skip-icons` to skip).
 5. Merges the macOS layout into your `shell.json` while **preserving your existing custom widgets and tray items** (pass `--no-agents` to keep stock `omarchy.agents`).
 6. Sets the bar height to `28px` in `shell.toml` and adds a clearly marked `-- BEGIN omarchy-macos` blur block to `hyprland.lua`.
-7. Reloads Hyprland and restarts `omarchy-shell`.
+7. Builds the Finder, moves Chrome's buttons and starts the AirPods service (`--no-finder`, `--no-chrome`, `--no-airpods` to skip).
+8. Reloads Hyprland, sets the three-finger swipes for Mission Control (`--no-mission-control` to skip) and restarts `omarchy-shell`.
 
 ### Getting Updates Later
 

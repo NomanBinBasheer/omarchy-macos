@@ -18,12 +18,15 @@ PLUGINS=(
   abdullah.system-usage
   nomanbinbasheer.agents
   nomanbinbasheer.dock
+  nomanbinbasheer.lock
   nomanbinbasheer.macos-active-app
+  nomanbinbasheer.macos-airpods
   nomanbinbasheer.macos-apple-menu
   nomanbinbasheer.macos-battery
   nomanbinbasheer.macos-clock
   nomanbinbasheer.macos-control-center
   nomanbinbasheer.macos-inline-lights
+  nomanbinbasheer.macos-mission-control
   nomanbinbasheer.macos-spotlight
   nomanbinbasheer.macos-superwhisper
   nomanbinbasheer.macos-weather
@@ -51,13 +54,27 @@ ok "Plugins synced"
 
 log "Syncing helper scripts from $OMARCHY_CFG/bin/"
 mkdir -p "$REPO_DIR/bin"
-for script in macos-window-snap macos-inline-lights-state; do
+for script in macos-window-snap macos-inline-lights-state macos-airpods macos-airpodsd; do
   if [[ -f "$OMARCHY_CFG/bin/$script" ]]; then
     cp -a "$OMARCHY_CFG/bin/$script" "$REPO_DIR/bin/$script"
     chmod +x "$REPO_DIR/bin/$script"
     ok "Synced bin/$script"
   fi
 done
+
+if [[ -f "$XDG_CONFIG_HOME/systemd/user/macos-airpods.service" ]]; then
+  cp "$XDG_CONFIG_HOME/systemd/user/macos-airpods.service" "$REPO_DIR/systemd/"
+  ok "Synced systemd/macos-airpods.service"
+fi
+
+# The Finder has a repository of its own while it is being worked on.
+FINDER_SRC="${TAHOE_FINDER_SRC:-$HOME/Projects/tahoe-finder}"
+if [[ -d "$FINDER_SRC/src" ]]; then
+  log "Syncing Finder from $FINDER_SRC/"
+  for part in src tests bin; do rsync -a --delete "$FINDER_SRC/$part/" "$REPO_DIR/apps/tahoe-finder/$part/"; done
+  cp "$FINDER_SRC/CMakeLists.txt" "$FINDER_SRC/README.md" "$REPO_DIR/apps/tahoe-finder/"
+  ok "Finder synced"
+fi
 
 log "Syncing SF Symbols SVGs from $OMARCHY_CFG/assets/macos-sf/"
 if [[ -d "$OMARCHY_CFG/assets/macos-sf" ]]; then
@@ -83,7 +100,7 @@ PYEOF
 fi
 
 log "Running portability audit (checking for hardcoded /home/ paths)"
-if grep -rnE "/home/[a-zA-Z0-9._-]+/" "$REPO_DIR/plugins" "$REPO_DIR/assets" "$REPO_DIR/hypr" "$REPO_DIR/bin" 2>/dev/null; then
+if grep -rnE "/home/[a-zA-Z0-9._-]+/" "$REPO_DIR/plugins" "$REPO_DIR/assets" "$REPO_DIR/hypr" "$REPO_DIR/bin" "$REPO_DIR/apps" "$REPO_DIR/extras" "$REPO_DIR/systemd" 2>/dev/null; then
   warn "Found hardcoded /home/ paths above! Replace them with Quickshell.env(\"HOME\") before pushing."
   exit 1
 else

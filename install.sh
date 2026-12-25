@@ -15,6 +15,11 @@ SKIP_ICONS=0
 USE_AGENTS=1
 PLUGINS_ONLY=0
 NO_RESTART=0
+USE_FINDER=1
+USE_CHROME=1
+USE_AIRPODS=1
+USE_MISSION=1
+USE_LOCK=0
 
 usage() {
   cat <<'EOF'
@@ -27,6 +32,11 @@ Options:
   --skip-icons     Skip installing the MacTahoe icon theme (~/.local/share/icons/MacTahoe)
   --no-agents      Keep stock omarchy.agents instead of the macOS Liquid Glass Agents panel
   --plugins-only   Only update plugins and SF Symbol SVGs (leave shell.json/shell.toml/hyprland.lua untouched)
+  --no-mission-control  Leave the three-finger swipes up and down as they are
+  --no-finder      Do not build the macOS Finder or make it the file manager
+  --no-chrome      Leave Google Chrome's window buttons on the right
+  --no-airpods     Skip the AirPods menu and its background service
+  --with-lock      Use the lock screen that can unlock without pressing Enter (off by default)
   --no-restart     Do not reload Hyprland or restart omarchy-shell after installing
   -h, --help       Show this help message
 EOF
@@ -38,6 +48,11 @@ for arg in "$@"; do
     --no-agents)    USE_AGENTS=0 ;;
     --plugins-only) PLUGINS_ONLY=1 ;;
     --no-restart)   NO_RESTART=1 ;;
+    --no-finder)    USE_FINDER=0 ;;
+    --no-chrome)    USE_CHROME=0 ;;
+    --no-airpods)   USE_AIRPODS=0 ;;
+    --no-mission-control) USE_MISSION=0 ;;
+    --with-lock)    USE_LOCK=1 ;;
     -h|--help)      usage; exit 0 ;;
     *)
       echo "Unknown option: $arg" >&2
@@ -110,6 +125,11 @@ for plugin_dir in "$REPO_DIR/plugins"/*; do
     warn "Skipping $name (--no-agents)"
     continue
   fi
+  # Replacing the lock screen is a choice, so its plugin only comes when asked
+  # for. Where it is already in use it is kept up to date.
+  if [[ "$USE_LOCK" -eq 0 && "$name" == "nomanbinbasheer.lock" && ! -d "$PLUGINS_DST/$name" ]]; then continue; fi
+  if [[ "$USE_AIRPODS" -eq 0 && "$name" == "nomanbinbasheer.macos-airpods" ]]; then continue; fi
+  if [[ "$USE_MISSION" -eq 0 && "$name" == "nomanbinbasheer.macos-mission-control" ]]; then continue; fi
   if command -v rsync >/dev/null 2>&1; then
     rsync -a --delete --exclude='__pycache__' --exclude='*.pyc' "$plugin_dir/" "$PLUGINS_DST/$name/"
   else
@@ -158,13 +178,13 @@ fi
 
 # 6. Merge shell.json (preserves existing tray items, custom widgets, and idle settings)
 log "Updating $OMARCHY_CFG/shell.json"
-python3 - "$OMARCHY_CFG/shell.json" "$USE_AGENTS" <<'PYEOF'
+python3 - "$OMARCHY_CFG/shell.json" "$USE_AGENTS" "$USE_AIRPODS" "$USE_MISSION" "$USE_LOCK" <<'PYEOF'
 import json
 import os
 import sys
 
 shell_json_path = sys.argv[1]
-use_agents = sys.argv[2] == "1"
+use_agents, use_airpods, use_mission, use_lock = (a == "1" for a in sys.argv[2:6])
 
 default_candidates = [
     shell_json_path,
@@ -210,6 +230,7 @@ replaced_right_ids = {
     "nomanbinbasheer.agents",
     "nomanbinbasheer.macos-wifi",
     "nomanbinbasheer.macos-battery",
+    "nomanbinbasheer.macos-airpods",
     "nomanbinbasheer.macos-spotlight",
     "nomanbinbasheer.macos-control-center",
     "nomanbinbasheer.macos-clock",
@@ -225,8 +246,9 @@ layout["right"] = [
     {"id": "omarchy.system-update"},
     *extra_right,
     {"id": agents_id},
-    {"id": "nomanbinbasheer.macos-wifi"},
     {"id": "nomanbinbasheer.macos-battery"},
+    *([{"id": "nomanbinbasheer.macos-airpods"}] if use_airpods else []),
+    {"id": "nomanbinbasheer.macos-wifi"},
     {"id": "nomanbinbasheer.macos-spotlight"},
     {"id": "nomanbinbasheer.macos-control-center"},
     {"id": "nomanbinbasheer.macos-clock"},
@@ -263,12 +285,17 @@ dock["background"] = "glassy"
 dock.setdefault("visibility", "hidden")
 
 plugins = data.setdefault("plugins", [])
-for svc_id in ("nomanbinbasheer.dock", "nomanbinbasheer.macos-inline-lights", "nomanbinbasheer.notifications"):
+services = ["nomanbinbasheer.dock", "nomanbinbasheer.macos-inline-lights", "nomanbinbasheer.notifications"]
+if use_mission:
+    services.append("nomanbinbasheer.macos-mission-control")
+if use_lock:
+    services.append("nomanbinbasheer.lock")
+for svc_id in services:
     if not any(isinstance(p, dict) and p.get("id") == svc_id for p in plugins):
         plugins.append({"id": svc_id})
 
 disabled = data.setdefault("disabledPlugins", [])
-for stock_id in ("omarchy.dock", "omarchy.menu", "omarchy.notifications"):
+for stock_id in ("omarchy.dock", "omarchy.menu", "omarchy.notifications", *(("omarchy.lock",) if use_lock else ())):
     if stock_id not in disabled:
         disabled.append(stock_id)
 for custom_id in ("nomanbinbasheer.dock", "nomanbinbasheer.menu", "nomanbinbasheer.notifications"):
@@ -374,7 +401,69 @@ for target_path, snippet_path in pairs:
 PYEOF
 ok "Updated hyprland.lua, looknfeel.lua, and bindings.lua"
 
-# 9. Reload Hyprland and Omarchy shell
+# 9. Finder, Chrome's buttons and AirPods. None of these stops the rest if it fails.
+install_finder() {
+  local src="$REPO_DIR/apps/tahoe-finder" build="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-macos/tahoe-finder" log_file
+  log "Building the macOS Finder"
+  mkdir -p "$build"
+  log_file="$build/install.log"
+  if ! { cmake -S "$src" -B "$build" -DCMAKE_BUILD_TYPE=Release && cmake --build "$build" --target tahoe-finder -j"$(nproc)"; } >"$log_file" 2>&1; then
+    warn "Finder did not build; your file manager stays as it is. Details: $log_file"
+    warn "It needs: sudo pacman -S --needed base-devel cmake qt6-base qt6-declarative qt6-svg qt6-multimedia poppler-qt6"
+    return 0
+  fi
+  install -Dm755 "$build/tahoe-finder" "$HOME/.local/bin/tahoe-finder"
+  mkdir -p "$XDG_DATA_HOME/applications" "$XDG_DATA_HOME/dbus-1/services"
+  # folio is Omarchy's file manager: under its name ours opens wherever that did,
+  # in Open and Save dialogs too.
+  cp "$src"/share/*.desktop "$XDG_DATA_HOME/applications/"
+  cp "$src"/share/dbus-1/*.service "$XDG_DATA_HOME/dbus-1/services/"
+  busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1 || true
+  ok "Finder installed (Super + Shift + F)"
+}
+
+install_chrome_buttons() {
+  [[ -x /usr/bin/google-chrome-stable ]] || return 0
+  if ! command -v dconf >/dev/null 2>&1; then warn "dconf is missing; Chrome keeps its buttons on the right"; return 0; fi
+  log "Moving Google Chrome's window buttons to the left"
+  local dir="$OMARCHY_CFG/chrome-dconf" desktop=/usr/share/applications/google-chrome.desktop
+  mkdir -p "$dir/db/chrome.d" "$HOME/.local/bin" "$XDG_DATA_HOME/applications"
+  cp "$REPO_DIR/extras/chrome-buttons/00-macos-button-layout" "$dir/db/chrome.d/"
+  dconf compile "$dir/db/chrome" "$dir/db/chrome.d"
+  printf 'file-db:%s\nuser-db:user\n' "$dir/db/chrome" >"$dir/profile"
+  if [[ ! -e "$HOME/.local/bin/google-chrome-stable" ]] || grep -q chrome-dconf "$HOME/.local/bin/google-chrome-stable"; then
+    install -m755 "$REPO_DIR/extras/chrome-buttons/google-chrome-stable" "$HOME/.local/bin/google-chrome-stable"
+    [[ -e "$HOME/.local/bin/google-chrome" ]] || ln -s google-chrome-stable "$HOME/.local/bin/google-chrome"
+  fi
+  if [[ -f $desktop && ! -e "$XDG_DATA_HOME/applications/google-chrome.desktop" ]]; then
+    sed "s#^Exec=/usr/bin/google-chrome-stable#Exec=$HOME/.local/bin/google-chrome-stable#" "$desktop" >"$XDG_DATA_HOME/applications/google-chrome.desktop"
+  fi
+  ok "Chrome's buttons move the next time it starts"
+}
+
+install_airpods() {
+  log "Installing the AirPods service"
+  if ! /usr/bin/env python3 -c 'import dbus, gi, cryptography' >/dev/null 2>&1; then
+    warn "AirPods need: sudo pacman -S --needed python-dbus python-gobject python-cryptography, then ./install.sh again"
+    return 0
+  fi
+  mkdir -p "$HOME/.local/bin" "$XDG_CONFIG_HOME/systemd/user"
+  ln -sfn "$OMARCHY_CFG/bin/macos-airpods" "$HOME/.local/bin/macos-airpods"
+  cp "$REPO_DIR/systemd/macos-airpods.service" "$XDG_CONFIG_HOME/systemd/user/"
+  systemctl --user daemon-reload
+  systemctl --user enable macos-airpods.service >/dev/null 2>&1 || true
+  [[ "$NO_RESTART" -eq 1 ]] || systemctl --user restart macos-airpods.service || true
+  ok "AirPods service installed"
+  if ! systemctl cat bluetooth.service 2>/dev/null | grep -q -- "--experimental"; then
+    warn "To connect when the case is opened, BlueZ needs one more setting; see \"AirPods\" in README.md"
+  fi
+}
+
+[[ "$USE_FINDER" -eq 1 ]] && install_finder
+[[ "$USE_CHROME" -eq 1 ]] && install_chrome_buttons
+[[ "$USE_AIRPODS" -eq 1 ]] && install_airpods
+
+# 10. Reload Hyprland and Omarchy shell
 if [[ "$NO_RESTART" -eq 0 ]]; then
   if command -v hyprctl >/dev/null 2>&1; then
     log "Reloading Hyprland config"
@@ -387,9 +476,16 @@ if [[ "$NO_RESTART" -eq 0 ]]; then
     fi
   fi
 
+  if [[ "$USE_MISSION" -eq 1 ]]; then
+    log "Setting the trackpad swipes for Mission Control and App Exposé"
+    "$PLUGINS_DST/nomanbinbasheer.macos-mission-control/setup.sh" on || warn "The swipes were not set; Super + F3 still opens Mission Control"
+  fi
+
   log "Restarting omarchy-shell"
   omarchy restart shell
   ok "omarchy-shell restarted"
+elif [[ "$USE_MISSION" -eq 1 ]]; then
+  warn "Run $PLUGINS_DST/nomanbinbasheer.macos-mission-control/setup.sh on in your session to set the trackpad swipes"
 fi
 
 echo
