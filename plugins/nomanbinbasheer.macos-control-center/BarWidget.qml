@@ -32,6 +32,11 @@ BarWidget {
   property var btDevices: []
   property string btBusyMac: ""
 
+  // AirPods detail (L / R / Case) from macos-airpodsd, shown under the AirPods
+  // row the way the macOS Bluetooth menu shows it. Untrusted file: numbers only.
+  property var airpodsState: null
+  property bool airpodsFileOk: false
+
   property bool nightLightOn: false
   property bool dndOn: false
   property int brightnessPct: 75
@@ -348,6 +353,53 @@ BarWidget {
         root.btOn = (lines[0] || "").trim() === "on"
         root.btConnectedName = (lines[1] || "").trim()
       }
+    }
+  }
+
+  FileView {
+    id: airpodsStateFile
+    path: Quickshell.env("XDG_RUNTIME_DIR") ? Quickshell.env("XDG_RUNTIME_DIR") + "/macos-airpods/state.json" : ""
+    watchChanges: true
+    printErrors: false
+    onLoaded: {
+      root.airpodsFileOk = true
+      try {
+        var s = JSON.parse(text())
+        if (s && typeof s === "object" && !Array.isArray(s)) root.airpodsState = s
+      } catch (e) {}
+    }
+    onLoadFailed: { root.airpodsFileOk = false; root.airpodsState = null }
+    onFileChanged: reload()
+  }
+
+  Timer {
+    interval: 3000
+    repeat: true
+    running: !root.airpodsFileOk && airpodsStateFile.path !== ""
+    onTriggered: airpodsStateFile.reload()
+  }
+
+  function airpodsBattery(mac) {
+    var s = root.airpodsState
+    if (!s || s.connected !== true || String(s.address || "").toUpperCase() !== String(mac || "").toUpperCase()) return null
+    var b = (s.battery && typeof s.battery === "object") ? s.battery : {}
+    function lv(c) { return (c && typeof c.level === "number") ? Math.max(0, Math.min(100, Math.round(c.level))) : -1 }
+    var r = { left: lv(b.left), right: lv(b.right), kase: lv(b["case"]) }
+    return (r.left < 0 && r.right < 0) ? null : r
+  }
+
+  component PodBadge: Rectangle {
+    property string letter: ""
+    width: Style.space(11); height: width; radius: width / 2
+    color: Qt.rgba(1, 1, 1, 0.72)
+    Text {
+      anchors.centerIn: parent
+      textFormat: Text.PlainText
+      text: parent.letter
+      color: Qt.rgba(0.08, 0.10, 0.14, 0.92)
+      font.family: root.uiFont
+      font.pixelSize: Style.space(7.5)
+      font.weight: Font.Bold
     }
   }
 
@@ -1879,12 +1931,25 @@ BarWidget {
                     Rectangle {
                       width: Style.space(28); height: Style.space(28); radius: width / 2
                       color: modelData.connected ? "#FFFFFF" : root.inactiveCircle
-                      Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: root.btDeviceGlyph(modelData.icon); color: modelData.connected ? root.appleBlue : "#FFFFFF"; font.family: Style.font.family; font.pixelSize: Style.space(14) }
+                      readonly property bool isAirPods: root.airpodsBattery(modelData.mac) !== null
+                      Text { visible: !parent.isAirPods; anchors.centerIn: parent; textFormat: Text.PlainText; text: root.btDeviceGlyph(modelData.icon); color: modelData.connected ? root.appleBlue : "#FFFFFF"; font.family: Style.font.family; font.pixelSize: Style.space(14) }
+                      Image { visible: parent.isAirPods; anchors.centerIn: parent; width: Style.space(17); height: Style.space(17); source: parent.isAirPods ? root.sfDir + "airpodspro-blue.svg" : ""; sourceSize: Qt.size(64, 64); fillMode: Image.PreserveAspectFit; smooth: true; mipmap: true }
                     }
                     Column {
                       Layout.fillWidth: true; spacing: 1
                       Text { width: parent.width; textFormat: Text.PlainText; text: modelData.name; elide: Text.ElideRight; color: "#FFFFFF"; font.family: root.uiFont; font.pixelSize: Style.space(13); font.weight: modelData.connected ? Font.DemiBold : Font.Medium }
-                      Text { visible: modelData.connected || busy; textFormat: Text.PlainText; text: busy ? strings.t("connecting") : (strings.t("connected") + (modelData.battery ? (" · " + modelData.battery + "%") : "")); color: root.secondaryText; font.family: root.uiFont; font.pixelSize: Style.space(10.5) }
+                      Text { visible: (modelData.connected || busy) && !podsDetail.visible; textFormat: Text.PlainText; text: busy ? strings.t("connecting") : (strings.t("connected") + (modelData.battery ? (" · " + modelData.battery + "%") : "")); color: root.secondaryText; font.family: root.uiFont; font.pixelSize: Style.space(10.5) }
+                      Row {
+                        id: podsDetail
+                        readonly property var pods: (modelData.connected && !busy) ? root.airpodsBattery(modelData.mac) : null
+                        visible: pods !== null
+                        spacing: Style.space(3)
+                        PodBadge { visible: !!podsDetail.pods && podsDetail.pods.left >= 0; letter: strings.t("airpodsLeft"); anchors.verticalCenter: parent.verticalCenter }
+                        Text { visible: !!podsDetail.pods && podsDetail.pods.left >= 0; rightPadding: Style.space(5); textFormat: Text.PlainText; text: podsDetail.pods ? Commons.I18n.formatNumber(podsDetail.pods.left) + "%" : ""; color: root.secondaryText; font.family: root.uiFont; font.pixelSize: Style.space(10.5) }
+                        PodBadge { visible: !!podsDetail.pods && podsDetail.pods.right >= 0; letter: strings.t("airpodsRight"); anchors.verticalCenter: parent.verticalCenter }
+                        Text { visible: !!podsDetail.pods && podsDetail.pods.right >= 0; textFormat: Text.PlainText; text: podsDetail.pods ? Commons.I18n.formatNumber(podsDetail.pods.right) + "%" : ""; color: root.secondaryText; font.family: root.uiFont; font.pixelSize: Style.space(10.5) }
+                        Text { visible: !!podsDetail.pods && podsDetail.pods.kase >= 0; leftPadding: Style.space(4); textFormat: Text.PlainText; text: podsDetail.pods ? "|  " + strings.t("airpodsCase").arg(Commons.I18n.formatNumber(podsDetail.pods.kase)) : ""; color: root.secondaryText; font.family: root.uiFont; font.pixelSize: Style.space(10.5) }
+                      }
                     }
                   }
                   MouseArea { id: btDevMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.toggleBtDevice(modelData) }

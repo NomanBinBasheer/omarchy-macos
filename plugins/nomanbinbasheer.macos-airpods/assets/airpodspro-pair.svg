@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+  <defs>
+    <radialGradient id="head" cx="0.36" cy="0.30" r="0.78">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.50" stop-color="#F4F5F7"/>
+      <stop offset="0.82" stop-color="#DADDE2"/>
+      <stop offset="1" stop-color="#B7BBC2"/>
+    </radialGradient>
+    <radialGradient id="tip" cx="0.45" cy="0.40" r="0.70">
+      <stop offset="0" stop-color="#EEF0F2"/>
+      <stop offset="0.75" stop-color="#CFD3D8"/>
+      <stop offset="1" stop-color="#A9AEB6"/>
+    </radialGradient>
+    <linearGradient id="stem" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#C9CDD2"/>
+      <stop offset="0.25" stop-color="#FFFFFF"/>
+      <stop offset="0.60" stop-color="#EEF0F2"/>
+      <stop offset="1" stop-color="#A9AEB5"/>
+    </linearGradient>
+    <linearGradient id="foot" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#AEB2B8"/>
+      <stop offset="0.35" stop-color="#E2E4E7"/>
+      <stop offset="1" stop-color="#959AA1"/>
+    </linearGradient>
+    <radialGradient id="mesh" cx="0.45" cy="0.40" r="0.65">
+      <stop offset="0" stop-color="#4B4E54"/>
+      <stop offset="0.7" stop-color="#26282C"/>
+      <stop offset="1" stop-color="#18191C"/>
+    </radialGradient>
+    <!-- One AirPod Pro seen from the front, head centred on the origin,
+         ear tip behind it on the outer (left) side, stem below. -->
+    <g id="bud">
+      <ellipse cx="-10.2" cy="-1.5" rx="5.4" ry="6.6" fill="url(#tip)" stroke="#A3A8B0" stroke-width="0.5"/>
+      <rect x="-1.6" y="3" width="7.6" height="31.5" rx="3.8" fill="url(#stem)" stroke="#A9ADB4" stroke-width="0.45"/>
+      <rect x="-1.6" y="29.6" width="7.6" height="4.9" rx="2.6" fill="url(#foot)"/>
+      <rect x="0.1" y="31.6" width="4.2" height="0.9" rx="0.45" fill="#5B5F66"/>
+      <ellipse cx="0" cy="0" rx="12.2" ry="11.6" fill="url(#head)" stroke="#A9ADB4" stroke-width="0.5"/>
+      <ellipse cx="-3.4" cy="-2.6" rx="4.1" ry="2.9" fill="url(#mesh)"/>
+      <ellipse cx="-4.0" cy="-3.6" rx="2.0" ry="0.75" fill="#FFFFFF" opacity="0.18"/>
+      <circle cx="5.0" cy="-1.2" r="1.35" fill="#4A4D53"/>
+      <path d="M-8.6,-6.2 C-6.2,-9.6 -2.2,-10.9 2.0,-10.4" fill="none" stroke="#FFFFFF" stroke-width="1.2" stroke-linecap="round" opacity="0.9"/>
+    </g>
+  </defs>
+  <!-- Left AirPod behind, right AirPod (mirrored) in front, as Apple stages the pair. -->
+  <use href="#bud" transform="translate(38.5 25) rotate(14)"/>
+  <use href="#bud" transform="translate(55 46) scale(-1 1) rotate(14)"/>
+</svg>

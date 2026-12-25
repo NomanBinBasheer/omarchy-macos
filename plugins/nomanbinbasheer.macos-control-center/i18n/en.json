@@ -29,5 +29,8 @@
   "sound": "Sound",
   "muted": "Muted",
   "notPlaying": "Not Playing",
-  "music": "Music"
+  "music": "Music",
+  "airpodsLeft": "L",
+  "airpodsRight": "R",
+  "airpodsCase": "Case: %1%"
 }

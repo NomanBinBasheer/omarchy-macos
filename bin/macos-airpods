@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# macos-airpods: talk to macos-airpodsd (the AirPods integration daemon).
+set -euo pipefail
+
+dest=org.omarchy.MacosAirPods1
+path=/org/omarchy/MacosAirPods1
+call() { busctl --user call "$dest" "$path" "$dest" "$@"; }
+
+usage() {
+  cat <<'USAGE'
+Usage: macos-airpods <command>
+
+  status                 Print the current AirPods state as JSON
+  mode <mode>            Listening mode: off, transparency, adaptive, noise-cancellation
+  adaptive <0-100>       Adaptive Audio strength (0 = less noise reduction)
+  conversation <on|off>  Conversation Awareness
+  allow-off <on|off>     Offer "Off" among the listening modes (an AirPods setting)
+  test-alert [kind]      Show the menu-bar alert again: connected (default) or low-battery
+  restart                Restart the daemon
+  logs                   Follow the daemon log
+USAGE
+}
+
+case "${1:-status}" in
+  status)
+    call GetState | sed -e 's/^s "//' -e 's/"$//' -e 's/\\"/"/g' | { command -v jq >/dev/null && jq . || cat; } ;;
+  mode)
+    [[ ${2:-} =~ ^(off|transparency|adaptive|noise-cancellation)$ ]] || { usage >&2; exit 2; }
+    call SetListeningMode s "$2" ;;
+  adaptive)
+    [[ ${2:-} =~ ^[0-9]+$ ]] && (( $2 <= 100 )) || { usage >&2; exit 2; }
+    call SetAdaptiveStrength u "$2" ;;
+  conversation|allow-off)
+    [[ ${2:-} =~ ^(on|off)$ ]] || { usage >&2; exit 2; }
+    method=SetConversationAwareness; [[ $1 == allow-off ]] && method=SetAllowOff
+    call "$method" b "$([[ $2 == on ]] && echo true || echo false)" ;;
+  test-alert)
+    kind=${2:-connected}
+    [[ $kind =~ ^(connected|low-battery)$ ]] || { usage >&2; exit 2; }
+    call TestEvent s "$kind" ;;
+  restart) systemctl --user restart macos-airpods.service ;;
+  logs) journalctl --user -u macos-airpods.service -f ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

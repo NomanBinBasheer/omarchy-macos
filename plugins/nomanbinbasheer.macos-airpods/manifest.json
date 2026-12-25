@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "nomanbinbasheer.macos-airpods",
+  "name": "macOS AirPods",
+  "version": "1.0.0",
+  "author": "nomanbinbasheer",
+  "description": "macOS-style AirPods menu bar item: Connected alert, battery for each bud and the case, listening modes and sound output",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "macOS AirPods",
+    "description": "AirPods icon that appears while they are connected, with the macOS Sound menu and Connected alert",
+    "category": "Audio",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

@@ -1,0 +1,1503 @@
+#!/usr/bin/env python3
+"""macos-airpodsd: macOS-style AirPods integration for Omarchy.
+
+What it does, and nothing more:
+
+* While paired Apple AirPods are connected over Bluetooth, it opens Apple's
+  accessory channel (AAP, L2CAP PSM 0x1001) and reads exact left / right /
+  case battery, ear detection and the listening mode. It can switch the
+  listening mode. It never writes any other AirPods setting.
+* While they are not connected, it registers a passive BlueZ
+  AdvertisementMonitor for Apple's "proximity pairing" broadcast. When the
+  case lid of *this* pair opens nearby (identity proven with the pair's IRK,
+  battery decrypted with its encryption key), it connects them, like a Mac.
+* It publishes state to $XDG_RUNTIME_DIR/macos-airpods/state.json for the
+  shell (menu bar icon, "Connected" capsule, Control Center), exposes a small
+  session D-Bus API (org.omarchy.MacosAirPods1), gives BlueZ a battery level
+  (so every stock Bluetooth UI shows it), and pauses / resumes media when a
+  bud leaves / returns to an ear.
+
+Settings (all optional) live in ~/.config/omarchy/airpods.json.
+"""
+
+import errno
+import json
+import logging
+import os
+import socket
+import subprocess
+import sys
+import time
+
+AAP_PSM = 0x1001
+AAP_UUID = "74ec2172-0bad-4d01-8f77-997b2be0722a"
+APPLE_VENDOR_PREFIX = "bluetooth:v004C"
+
+HDR = b"\x04\x00\x04\x00"
+PKT_HANDSHAKE = bytes.fromhex("00000400010002000000000000000000")
+# The "feature flags" packet a Mac sends after the handshake. Without it the
+# AirPods refuse Adaptive listening mode.
+PKT_FEATURES = bytes.fromhex("040004004d00ff00000000000000")
+PKT_NOTIFY = bytes.fromhex("040004000f00ffffffffff")
+PKT_KEYS = bytes.fromhex("0400040030000500")
+
+LISTENING_MODES = {1: "off", 2: "noise-cancellation", 3: "transparency", 4: "adaptive"}
+MODE_CODES = {v: k for k, v in LISTENING_MODES.items()}
+COMPONENTS = {0x01: "single", 0x02: "right", 0x04: "left", 0x08: "case"}
+BATTERY_STATUS = {0: "unknown", 1: "charging", 2: "discharging", 4: "disconnected"}
+EAR_STATES = {0: "in-ear", 1: "out-of-ear", 2: "in-case"}
+CONNECTION_STATES = {0x00: "disconnected", 0x04: "idle", 0x05: "music", 0x06: "call",
+                     0x07: "ringing", 0x09: "hanging-up"}
+BUSY_STATES = {"music", "call", "ringing", "hanging-up"}
+
+MODEL_NAMES = {
+    0x2002: "AirPods", 0x200F: "AirPods", 0x2013: "AirPods", 0x2019: "AirPods",
+    0x201B: "AirPods", 0x200E: "AirPods Pro", 0x2014: "AirPods Pro", 0x2024: "AirPods Pro",
+    0x2027: "AirPods Pro", 0x200A: "AirPods Max", 0x201F: "AirPods Max",
+}
+
+DEFAULT_CONFIG = {
+    "autoConnect": True,          # connect when this pair's lid opens nearby
+    "rssiThreshold": -80,         # dBm; weaker sightings are ignored as "far away"
+    "earDetectionPause": True,    # pause / resume media on bud removal / return
+    "lowBatteryPercent": 10,      # menu-bar alert when a bud drops to this level
+    "listeningModeFeatures": True,  # send the Mac feature-flags packet (enables Adaptive)
+}
+
+log = logging.getLogger("macos-airpodsd")
+
+
+# --------------------------------------------------------------------------
+# Pure protocol helpers (unit tested in tests/test_macos_airpods.py)
+# --------------------------------------------------------------------------
+
+def control_packet(ident, value):
+    return HDR + b"\x09\x00" + bytes([ident & 0xFF, value & 0xFF, 0, 0, 0])
+
+
+def parse_aap(pkt):
+    """Return (kind, payload) for a packet from the AirPods, or None."""
+    if pkt.startswith(b"\x01\x00\x04\x00"):
+        return ("handshake-ack", None)
+    if not pkt.startswith(HDR) or len(pkt) < 6:
+        return None
+    opcode = pkt[4] | (pkt[5] << 8)
+    body = pkt[6:]
+    if opcode == 0x04:
+        if not body:
+            return None
+        count = body[0]
+        if count > 4 or len(body) < 1 + 5 * count:
+            return None
+        cells = []
+        for i in range(count):
+            o = 1 + 5 * i
+            comp, lead, level, status, tail = body[o:o + 5]
+            if lead != 0x01 or tail != 0x01:
+                return None
+            cells.append({
+                "component": COMPONENTS.get(comp, "unknown"),
+                "level": level if level <= 100 else None,
+                "status": BATTERY_STATUS.get(status, "unknown"),
+            })
+        return ("battery", cells)
+    if opcode == 0x06 and len(body) >= 2:
+        return ("ear", (EAR_STATES.get(body[0], "unknown"), EAR_STATES.get(body[1], "unknown")))
+    if opcode == 0x09 and len(body) >= 2:
+        return ("setting", (body[0], body[1]))
+    if opcode == 0x1D:
+        strings = []
+        for raw in body.split(b"\x00"):
+            try:
+                s = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            s = "".join(ch for ch in s if ch.isprintable()).strip()
+            if 1 < len(s) <= 64:
+                strings.append(s)
+        return ("metadata", strings)
+    if opcode == 0x31 and len(body) >= 1:
+        keys = {}
+        i = 1  # body[0] is the key count
+        while i + 4 <= len(body):
+            ktype = body[i]
+            klen = (body[i + 1] << 8) | body[i + 2]
+            value = body[i + 4:i + 4 + klen]
+            if len(value) != klen:
+                break
+            if ktype == 0x01 and klen == 16:
+                keys["irk"] = value.hex()
+            elif ktype == 0x04 and klen == 16:
+                keys["enc"] = value.hex()
+            i += 4 + klen
+        return ("keys", keys)
+    return ("other", opcode)
+
+
+def metadata_fields(strings):
+    """Pick name / model number / firmware out of a 0x1D metadata packet."""
+    out = {}
+    for s in strings:
+        if "model" not in out and len(s) == 5 and s[0] == "A" and s[1:].isdigit():
+            out["model"] = s
+        elif "firmware" not in out and s.count(".") >= 1 and s.replace(".", "").isdigit():
+            out["firmware"] = s
+    return out
+
+
+def _aes_ecb(key, block, decrypt=False):
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    cipher = Cipher(algorithms.AES(bytes(key)), modes.ECB())
+    op = cipher.decryptor() if decrypt else cipher.encryptor()
+    return op.update(bytes(block)) + op.finalize()
+
+
+def rpa_matches(address, irk_hex):
+    """True if the resolvable private address was generated from this IRK
+    (Bluetooth Core spec ah() function, little-endian byte order)."""
+    try:
+        irk = bytes.fromhex(irk_hex)
+        parts = [int(p, 16) for p in address.split(":")]
+    except (ValueError, AttributeError, TypeError):
+        return False
+    if len(irk) != 16 or len(parts) != 6:
+        return False
+    if (parts[0] >> 6) != 0b01:  # not a resolvable private address
+        return False
+    le = bytes(reversed(parts))          # LSB first
+    hash_part, prand = le[0:3], le[3:6]
+    data = prand + bytes(13)
+    out = _aes_ecb(irk[::-1], data[::-1])[::-1]
+    return out[0:3] == hash_part
+
+
+def parse_proximity(mfr):
+    """Parse Apple manufacturer data (bytes after the 0x004C company id).
+    Returns a dict for a proximity-pairing (0x07) message or None."""
+    mfr = bytes(mfr)
+    i = 0
+    while i + 2 <= len(mfr):
+        mtype, mlen = mfr[i], mfr[i + 1]
+        body = mfr[i + 2:i + 2 + mlen]
+        if mtype == 0x07 and mlen >= 25 and len(body) >= 25:
+            return _parse_proximity_body(body)
+        i += 2 + mlen
+    return None
+
+
+def _nibble_level(n):
+    return None if n > 10 else n * 10
+
+
+def _parse_proximity_body(b):
+    status = b[3]
+    primary_left = bool(status & 0x20)
+    flipped = not primary_left
+    pods = b[4]
+    left_n = (pods >> 4) & 0x0F if flipped else pods & 0x0F
+    right_n = pods & 0x0F if flipped else (pods >> 4) & 0x0F
+    flags = (b[5] >> 4) & 0x0F
+    this_in_case = bool(status & 0x40)
+    xor = flipped ^ this_in_case
+    return {
+        "paired": b[0] == 0x01,
+        "model": b[1] | (b[2] << 8),
+        "status": status,
+        "primaryLeft": primary_left,
+        "left": _nibble_level(left_n),
+        "right": _nibble_level(right_n),
+        "case": _nibble_level(b[5] & 0x0F),
+        "leftCharging": bool(flags & (0x02 if flipped else 0x01)),
+        "rightCharging": bool(flags & (0x01 if flipped else 0x02)),
+        "caseCharging": bool(flags & 0x04),
+        "thisInCase": this_in_case,
+        "oneInCase": bool(status & 0x10),
+        "bothInCase": bool(status & 0x04),
+        "leftInEar": bool(status & (0x08 if xor else 0x02)),
+        "rightInEar": bool(status & (0x02 if xor else 0x08)),
+        "lidCounter": b[6] & 0x07,
+        # The lid bit is only meaningful when the broadcasting bud is in the case.
+        "lidOpen": (not bool(b[6] & 0x08)) if this_in_case else None,
+        "color": b[7],
+        "connectionState": CONNECTION_STATES.get(b[8], "unknown-0x%02x" % b[8]),
+        "encrypted": bytes(b[9:25]),
+    }
+
+
+def decrypt_proximity(encrypted, enc_hex, primary_left):
+    """Exact battery from the encrypted half of the broadcast."""
+    try:
+        key = bytes.fromhex(enc_hex)
+        dec = _aes_ecb(key, encrypted, decrypt=True)
+    except Exception:
+        return None
+
+    def cell(byte):
+        level = byte & 0x7F
+        return {"level": level if level <= 100 else None, "charging": bool(byte & 0x80)}
+
+    li, ri = (1, 2) if primary_left else (2, 1)
+    out = {"left": cell(dec[li]), "right": cell(dec[ri]), "case": cell(dec[3])}
+    # Sanity check: a wrong key gives noise, which mostly lands outside 0..100.
+    if all(out[k]["level"] is None for k in out):
+        return None
+    return out
+
+
+def ear_pause_decision(prev_in, new_in, armed_count):
+    """Automatic Ear Detection, macOS rules.
+    Returns (action, armed_count): action in {None, "pause", "resume", "stop"}.
+    armed_count is the in-ear count to return to for an automatic resume."""
+    if prev_in is None:
+        return None, None
+    if new_in < prev_in:
+        if new_in == 0:
+            return ("stop" if armed_count is None else "stop-armed"), None
+        return "pause", (armed_count if armed_count is not None else prev_in)
+    if new_in > prev_in and armed_count is not None and new_in >= armed_count:
+        return "resume", None
+    return None, armed_count
+
+
+# --------------------------------------------------------------------------
+# Runtime
+# --------------------------------------------------------------------------
+
+def runtime_dir():
+    base = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+    return os.path.join(base, "macos-airpods")
+
+
+def state_home():
+    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return os.path.join(base, "macos-airpods")
+
+
+def config_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, "omarchy", "airpods.json")
+
+
+def load_config():
+    cfg = dict(DEFAULT_CONFIG)
+    try:
+        with open(config_path(), encoding="utf-8") as f:
+            user = json.load(f)
+        if isinstance(user, dict):
+            for k, v in user.items():
+                if k in cfg and type(v) is type(cfg[k]):
+                    cfg[k] = v
+    except FileNotFoundError:
+        pass
+    except Exception as e:  # a broken file must never stop the daemon
+        log.warning("ignoring %s: %s", config_path(), e)
+    return cfg
+
+
+def atomic_write(path, data, mode=0o644):
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def mac_to_path_part(mac):
+    return "dev_" + mac.upper().replace(":", "_")
+
+
+def main():
+    import dbus
+    import dbus.mainloop.glib
+    import dbus.service
+    from gi.repository import GLib
+
+    logging.basicConfig(level=os.environ.get("MACOS_AIRPODS_LOG", "INFO").upper(),
+                        format="%(levelname)s %(message)s", stream=sys.stdout)
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    system = dbus.SystemBus()
+    session = dbus.SessionBus()
+
+    BLUEZ = "org.bluez"
+    DEV_IF = "org.bluez.Device1"
+    ADAPTER_IF = "org.bluez.Adapter1"
+    PROPS_IF = "org.freedesktop.DBus.Properties"
+    OM_IF = "org.freedesktop.DBus.ObjectManager"
+    API_NAME = "org.omarchy.MacosAirPods1"
+    API_PATH = "/org/omarchy/MacosAirPods1"
+
+    def py(v):
+        """dbus types -> plain python."""
+        if isinstance(v, dbus.Boolean):
+            return bool(v)
+        if isinstance(v, (dbus.Byte,)):
+            return int(v)
+        if isinstance(v, (dbus.Int16, dbus.Int32, dbus.Int64, dbus.UInt16, dbus.UInt32, dbus.UInt64)):
+            return int(v)
+        if isinstance(v, dbus.Array):
+            if v.signature == "y":
+                return bytes(int(x) for x in v)
+            return [py(x) for x in v]
+        if isinstance(v, dbus.Dictionary):
+            return {py(k): py(x) for k, x in v.items()}
+        if isinstance(v, (dbus.String, dbus.ObjectPath)):
+            return str(v)
+        return v
+
+    # ------------------------------------------------------------------ keys
+    class KeyStore:
+        def __init__(self):
+            self.path = os.path.join(state_home(), "keys.json")
+            self.data = {}
+            try:
+                with open(self.path, encoding="utf-8") as f:
+                    raw = json.load(f)
+                if isinstance(raw, dict):
+                    self.data = {k.upper(): v for k, v in raw.items() if isinstance(v, dict)}
+            except FileNotFoundError:
+                pass
+            except Exception as e:
+                log.warning("keys file unreadable (%s); will refetch", e)
+
+        def get(self, mac):
+            return self.data.get(mac.upper(), {})
+
+        def put(self, mac, keys):
+            mac = mac.upper()
+            if not keys.get("irk") or not keys.get("enc") or self.data.get(mac) == keys:
+                return
+            self.data[mac] = {"irk": keys["irk"], "enc": keys["enc"]}
+            os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
+            atomic_write(self.path, json.dumps(self.data), mode=0o600)
+            log.info("stored proximity keys for %s", mac)
+
+    # ------------------------------------------------------- device prefs
+    class Prefs:
+        """Settings the AirPods accept but never report (the "Off" option),
+        remembered per pair as last set from this computer."""
+        def __init__(self):
+            self.path = os.path.join(state_home(), "settings.json")
+            self.data = {}
+            try:
+                with open(self.path, encoding="utf-8") as f:
+                    raw = json.load(f)
+                if isinstance(raw, dict):
+                    self.data = {k.upper(): v for k, v in raw.items() if isinstance(v, dict)}
+            except FileNotFoundError:
+                pass
+            except Exception as e:
+                log.warning("settings file unreadable (%s); starting fresh", e)
+
+        def get(self, mac, key):
+            v = self.data.get(mac.upper(), {}).get(key)
+            return v if isinstance(v, bool) else None
+
+        def put(self, mac, key, value):
+            entry = self.data.setdefault(mac.upper(), {})
+            if entry.get(key) == value:
+                return
+            entry[key] = value
+            os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
+            atomic_write(self.path, json.dumps(self.data), mode=0o600)
+
+    # --------------------------------------------------------------- daemon
+    class Daemon:
+        def __init__(self):
+            self.cfg = load_config()
+            self.keys = KeyStore()
+            self.prefs = Prefs()
+            self.adapter_path = None
+            self.adapter_powered = False
+            self.devices = {}          # path -> {"mac","name","connected","paired","modalias"}
+            self.active_path = None     # the connected AirPods (if any)
+            self.aap = None
+            self.state = self.blank_state()
+            self.event_seq = int(time.time() * 1000) % 1000000000
+            self.pending_connect_event = None
+            self.connect_event_timer = None
+            self.low_armed = {"left": True, "right": True, "single": True}
+            self.quiet_low = False
+            self.monitor = None
+            self.sightings = {}         # RPA device path -> subscription
+            self.lid = {"armedAt": None, "lastSeen": 0.0, "counter": None, "attempts": 0,
+                        "monitorSince": time.monotonic(), "connecting": False}
+            self.ear = EarPause(self)
+            self.battery_provider = None
+            self.write_pending = False
+            os.makedirs(runtime_dir(), mode=0o700, exist_ok=True)
+            self.state_path = os.path.join(runtime_dir(), "state.json")
+
+        # ---- state publishing
+        def blank_state(self):
+            return {
+                "version": 1, "daemon": os.getpid(), "connected": False, "address": "",
+                "name": "", "model": "", "modelName": "", "firmware": "",
+                "battery": {"left": None, "right": None, "case": None, "single": None},
+                "lowest": None, "charging": False,
+                "ear": {"left": None, "right": None},
+                "listeningMode": None, "adaptiveStrength": None, "allowOff": None,
+                "conversationAwareness": None,
+                "aap": "closed", "lidMonitor": "off", "event": None, "updatedAt": 0,
+            }
+
+        def publish(self):
+            if self.write_pending:
+                return
+            self.write_pending = True
+            GLib.idle_add(self._flush)
+
+        def _flush(self):
+            self.write_pending = False
+            self.state["updatedAt"] = int(time.time() * 1000)
+            data = json.dumps(self.state, separators=(",", ":"))
+            try:
+                atomic_write(self.state_path, data)
+            except OSError as e:
+                log.error("state write failed: %s", e)
+            api.StateChanged(data)
+            if self.battery_provider:
+                self.battery_provider.sync()
+            return False
+
+        def emit_event(self, kind, extra=None):
+            self.event_seq += 1
+            ev = {"kind": kind, "seq": self.event_seq, "at": int(time.time() * 1000)}
+            if extra:
+                ev.update(extra)
+            self.state["event"] = ev
+            log.info("event %s %s", kind, extra or "")
+            self.publish()
+
+        # ---- BlueZ discovery of our devices
+        def start(self):
+            system.add_signal_receiver(self.on_ifaces_added, "InterfacesAdded", OM_IF, BLUEZ)
+            system.add_signal_receiver(self.on_ifaces_removed, "InterfacesRemoved", OM_IF, BLUEZ)
+            system.add_signal_receiver(self.on_props_changed, "PropertiesChanged", PROPS_IF, BLUEZ,
+                                       path_keyword="path")
+            system.watch_name_owner(BLUEZ, self.on_bluez_owner)
+            system.add_signal_receiver(self.on_prepare_for_sleep, "PrepareForSleep",
+                                       "org.freedesktop.login1.Manager", "org.freedesktop.login1")
+
+        def on_bluez_owner(self, owner):
+            if not owner:
+                log.warning("bluetoothd went away")
+                self.teardown_all()
+                return
+            log.info("bluetoothd is up (%s)", owner)
+            GLib.timeout_add(300, self.initial_scan)
+
+        def initial_scan(self):
+            try:
+                om = dbus.Interface(system.get_object(BLUEZ, "/"), OM_IF)
+                objs = om.GetManagedObjects()
+            except dbus.DBusException as e:
+                log.error("GetManagedObjects failed: %s", e)
+                GLib.timeout_add_seconds(3, self.initial_scan)
+                return False
+            for path, ifaces in objs.items():
+                self.on_ifaces_added(path, ifaces)
+            if self.battery_provider is None:
+                self.battery_provider = BatteryProvider(self)
+            self.battery_provider.register()
+            self.refresh_monitor()
+            return False
+
+        def teardown_all(self):
+            self.close_aap()
+            self.monitor = None
+            self.adapter_path = None
+            self.adapter_powered = False
+            self.devices.clear()
+            self.drop_sightings()
+            if self.battery_provider:
+                self.battery_provider.registered = False
+            self.set_disconnected()
+
+        def on_ifaces_added(self, path, ifaces):
+            path = str(path)
+            if ADAPTER_IF in ifaces and self.adapter_path is None:
+                self.adapter_path = path
+                self.adapter_powered = bool(ifaces[ADAPTER_IF].get("Powered", False))
+                log.info("adapter %s powered=%s", path, self.adapter_powered)
+            if DEV_IF in ifaces:
+                props = ifaces[DEV_IF]
+                if self.is_airpods(props):
+                    self.devices[path] = {
+                        "mac": str(props.get("Address", "")),
+                        "name": str(props.get("Alias", props.get("Name", "AirPods"))),
+                        "connected": bool(props.get("Connected", False)),
+                        "modalias": str(props.get("Modalias", "")),
+                    }
+                    log.info("tracking %s (%s) connected=%s", self.devices[path]["name"],
+                             self.devices[path]["mac"], self.devices[path]["connected"])
+                    if self.devices[path]["connected"]:
+                        self.on_device_connected(path, initial=True)
+
+        def on_ifaces_removed(self, path, ifaces):
+            path = str(path)
+            if DEV_IF in ifaces:
+                if path in self.sightings:
+                    self.unwatch_sighting(path)
+                if path in self.devices:
+                    was_active = path == self.active_path
+                    self.devices.pop(path, None)
+                    if was_active:
+                        self.on_device_disconnected(path)
+            if ADAPTER_IF in ifaces and path == self.adapter_path:
+                self.teardown_all()
+
+        @staticmethod
+        def is_airpods(props):
+            uuids = [str(u).lower() for u in props.get("UUIDs", [])]
+            return (bool(props.get("Paired", False))
+                    and str(props.get("Modalias", "")).startswith(APPLE_VENDOR_PREFIX)
+                    and AAP_UUID in uuids)
+
+        def on_props_changed(self, iface, changed, invalidated, path=None):
+            path = str(path)
+            if iface == ADAPTER_IF and path == self.adapter_path and "Powered" in changed:
+                self.adapter_powered = bool(changed["Powered"])
+                log.info("adapter powered=%s", self.adapter_powered)
+                if not self.adapter_powered:
+                    self.close_aap()
+                    self.drop_sightings()
+                self.refresh_monitor()
+                return
+            if iface != DEV_IF:
+                return
+            if path in self.sightings:
+                self.on_sighting_update(path, changed)
+            dev = self.devices.get(path)
+            if dev is None:
+                if "Paired" in changed or "UUIDs" in changed:
+                    try:
+                        props = dbus.Interface(system.get_object(BLUEZ, path), PROPS_IF).GetAll(DEV_IF)
+                    except dbus.DBusException:
+                        return
+                    self.on_ifaces_added(path, {DEV_IF: props})
+                return
+            if "Alias" in changed:
+                dev["name"] = str(changed["Alias"])
+                if path == self.active_path:
+                    self.state["name"] = dev["name"]
+                    self.publish()
+            if "Paired" in changed and not bool(changed["Paired"]):
+                self.devices.pop(path, None)
+                if path == self.active_path:
+                    self.on_device_disconnected(path)
+                return
+            if "Connected" in changed:
+                now = bool(changed["Connected"])
+                if now != dev["connected"]:
+                    dev["connected"] = now
+                    if now:
+                        self.on_device_connected(path)
+                    else:
+                        self.on_device_disconnected(path)
+
+        # ---- connection lifecycle
+        def on_device_connected(self, path, initial=False):
+            dev = self.devices[path]
+            if self.active_path and self.active_path != path:
+                return  # one pair at a time; the first stays active
+            self.active_path = path
+            self.lid["connecting"] = False
+            self.drop_sightings()
+            self.refresh_monitor()
+            st = self.state
+            st.update({"connected": True, "address": dev["mac"], "name": dev["name"]})
+            model_id = self.model_id(dev)
+            st["modelName"] = MODEL_NAMES.get(model_id, "AirPods")
+            st["allowOff"] = self.prefs.get(dev["mac"], "allowOff")
+            self.low_armed = {"left": True, "right": True, "single": True}
+            # Found already connected (daemon start or restart): no alert for a
+            # level the user may already have been told about.
+            self.quiet_low = initial
+            if not initial:
+                # macOS shows its "Connected" alert once the AirPods are usable;
+                # give the accessory channel a moment to deliver the battery.
+                self.pending_connect_event = True
+                if self.connect_event_timer:
+                    GLib.source_remove(self.connect_event_timer)
+                self.connect_event_timer = GLib.timeout_add(2500, self.flush_connect_event)
+            self.publish()
+            GLib.timeout_add(600, self.open_aap)
+
+        def model_id(self, dev):
+            m = dev.get("modalias", "")
+            try:
+                return int(m.split("p", 1)[1][:4], 16)
+            except (IndexError, ValueError):
+                return 0
+
+        def flush_connect_event(self):
+            self.connect_event_timer = None
+            if self.pending_connect_event and self.state["connected"]:
+                self.pending_connect_event = None
+                self.emit_event("connected")
+            return False
+
+        def on_device_disconnected(self, path):
+            if path != self.active_path:
+                return
+            log.info("AirPods disconnected")
+            self.close_aap()
+            self.active_path = None
+            self.pending_connect_event = None
+            self.ear.reset()
+            self.set_disconnected()
+            # A fresh disconnect must not be undone by an already-open lid.
+            now = time.monotonic()
+            self.lid.update({"armedAt": None, "lastSeen": now, "counter": None,
+                             "monitorSince": now, "connecting": False, "attempts": 0})
+            self.refresh_monitor()
+            # Reconnect to another connected pair if there is one.
+            for p, d in self.devices.items():
+                if d["connected"]:
+                    self.on_device_connected(p, initial=True)
+                    break
+
+        def set_disconnected(self):
+            ev = self.state.get("event")
+            self.state = self.blank_state()
+            self.state["event"] = ev
+            self.state["lidMonitor"] = "on" if self.monitor and self.monitor.active else "off"
+            self.publish()
+
+        # ---- AAP
+        def open_aap(self):
+            if not self.active_path or self.aap is not None:
+                return False
+            dev = self.devices.get(self.active_path)
+            if not dev or not dev["connected"]:
+                return False
+            self.aap = AapSession(self, dev["mac"])
+            self.aap.start()
+            return False
+
+        def close_aap(self):
+            if self.aap:
+                self.aap.close()
+                self.aap = None
+            self.state["aap"] = "closed"
+
+        def aap_failed(self, session):
+            if session is not self.aap:
+                return
+            self.aap = None
+            self.state["aap"] = "retrying"
+            self.publish()
+            dev = self.devices.get(self.active_path) if self.active_path else None
+            if dev and dev["connected"]:
+                session.attempt += 1
+                if session.attempt <= 6:
+                    delay = [1, 2, 3, 5, 8, 13][session.attempt - 1]
+                    log.info("AAP retry %d in %ds", session.attempt, delay)
+
+                    def retry(attempt=session.attempt):
+                        if self.aap is None and self.active_path:
+                            self.open_aap()
+                            if self.aap:
+                                self.aap.attempt = attempt
+                        return False
+                    GLib.timeout_add_seconds(delay, retry)
+                else:
+                    self.state["aap"] = "failed"
+                    self.publish()
+
+        def on_aap_ready(self):
+            self.state["aap"] = "open"
+            self.publish()
+
+        def on_aap_packet(self, kind, payload):
+            st = self.state
+            if kind == "battery":
+                for cell in payload:
+                    comp = cell["component"]
+                    if comp not in st["battery"]:
+                        continue
+                    if cell["status"] == "disconnected" or cell["level"] is None:
+                        st["battery"][comp] = None
+                    else:
+                        st["battery"][comp] = {"level": cell["level"],
+                                               "charging": cell["status"] == "charging"}
+                pods = [st["battery"][k] for k in ("left", "right", "single") if st["battery"][k]]
+                st["lowest"] = min(p["level"] for p in pods) if pods else None
+                st["charging"] = bool(pods) and all(p["charging"] for p in pods)
+                self.check_low_battery()
+                if self.pending_connect_event:
+                    GLib.timeout_add(150, self.flush_connect_event)
+            elif kind == "ear":
+                self.ear.on_ear(payload)
+                primary_left = self.aap.primary_left if self.aap else True
+                p, s = payload
+                st["ear"] = {"left": p if primary_left else s, "right": s if primary_left else p}
+            elif kind == "setting":
+                ident, value = payload
+                if ident == 0x0D:
+                    st["listeningMode"] = LISTENING_MODES.get(value)
+                    if value == 0x01 and st["allowOff"] is not True:
+                        # In "Off", so the option is enabled (set on another device).
+                        st["allowOff"] = True
+                        if st["address"]:
+                            self.prefs.put(st["address"], "allowOff", True)
+                elif ident == 0x2E:
+                    st["adaptiveStrength"] = value if value <= 100 else None
+                elif ident == 0x34:
+                    st["allowOff"] = value == 0x01
+                elif ident == 0x28:
+                    st["conversationAwareness"] = {0x01: True, 0x02: False}.get(value)
+                else:
+                    return
+            elif kind == "metadata":
+                st.update(metadata_fields(payload))
+            elif kind == "keys":
+                if self.active_path:
+                    self.keys.put(self.devices[self.active_path]["mac"], payload)
+                return
+            else:
+                return
+            self.publish()
+
+        def check_low_battery(self):
+            threshold = int(self.cfg["lowBatteryPercent"])
+            for comp in ("left", "right", "single"):
+                cell = self.state["battery"][comp]
+                if not cell:
+                    continue
+                if cell["charging"] or cell["level"] > threshold + 5:
+                    self.low_armed[comp] = True
+                elif cell["level"] <= threshold and self.low_armed[comp]:
+                    # One alert for both buds crossing together.
+                    for other in ("left", "right", "single"):
+                        o = self.state["battery"][other]
+                        if o and o["level"] <= threshold:
+                            self.low_armed[other] = False
+                    # Already low when they connect: the "Connected" capsule shows
+                    # the red ring, so no second alert right after it.
+                    if not (self.pending_connect_event or self.quiet_low):
+                        self.emit_event("low-battery", {"level": self.state["lowest"]})
+                    break
+            if any(self.state["battery"][c] for c in ("left", "right", "single")):
+                self.quiet_low = False
+
+        # ---- listening mode API
+        def set_listening_mode(self, mode):
+            code = MODE_CODES.get(mode)
+            if code is None:
+                raise ValueError("unknown listening mode %r" % mode)
+            if not self.aap or not self.aap.ready:
+                raise RuntimeError("AirPods are not connected")
+            self.aap.send(control_packet(0x0D, code))
+
+        def set_switch(self, ident, on):
+            """Settings the AirPods take as 0x01 on / 0x02 off; they echo the new value."""
+            if not self.aap or not self.aap.ready:
+                raise RuntimeError("AirPods are not connected")
+            self.aap.send(control_packet(ident, 0x01 if on else 0x02))
+            # Applied (they report it on the next connection) but not echoed now.
+            if ident == 0x28:
+                self.state["conversationAwareness"] = on
+            elif ident == 0x34:
+                self.state["allowOff"] = on
+                if self.state["address"]:
+                    self.prefs.put(self.state["address"], "allowOff", on)
+            self.publish()
+
+        def set_adaptive_strength(self, level):
+            level = max(0, min(100, int(level)))
+            if not self.aap or not self.aap.ready:
+                raise RuntimeError("AirPods are not connected")
+            self.aap.send(control_packet(0x2E, level))
+            self.state["adaptiveStrength"] = level
+            self.publish()
+
+        # ---- lid monitor
+        def refresh_monitor(self):
+            want = bool(self.adapter_path and self.adapter_powered and self.active_path is None
+                        and self.cfg["autoConnect"] and self.devices)
+            if want:
+                if self.monitor is None:
+                    self.monitor = LidMonitor(self)
+                    self.lid["monitorSince"] = time.monotonic()
+                self.monitor.register()
+            elif self.monitor is not None:
+                self.monitor.unregister()
+                self.monitor = None
+                self.drop_sightings()
+            self.state["lidMonitor"] = "on" if (self.monitor and self.monitor.registered) else "off"
+            self.publish()
+
+        def watch_sighting(self, path):
+            if path in self.sightings or path in self.devices:
+                return
+            self.sightings[path] = {"target": None, "checked": False}
+            try:
+                props = dbus.Interface(system.get_object(BLUEZ, path), PROPS_IF).GetAll(DEV_IF)
+            except dbus.DBusException:
+                self.sightings.pop(path, None)
+                return
+            self.evaluate_sighting(path, props)
+
+        def unwatch_sighting(self, path):
+            self.sightings.pop(path, None)
+
+        def drop_sightings(self):
+            self.sightings.clear()
+
+        def on_sighting_update(self, path, changed):
+            entry = self.sightings.get(path)
+            if entry is None or (entry["checked"] and entry["target"] is None):
+                return  # somebody else's AirPods: identity never changes for this address
+            if "ManufacturerData" in changed or "RSSI" in changed:
+                try:
+                    props = dbus.Interface(system.get_object(BLUEZ, path), PROPS_IF).GetAll(DEV_IF)
+                except dbus.DBusException:
+                    return
+                self.evaluate_sighting(path, props)
+
+        def evaluate_sighting(self, path, props):
+            if self.active_path is not None:
+                return
+            mfr = props.get("ManufacturerData", {})
+            data = None
+            for cid, val in mfr.items():
+                if int(cid) == 0x004C:
+                    data = py(val)
+            if not data:
+                return
+            adv = parse_proximity(data)
+            if not adv or not adv["paired"]:
+                return
+            address = str(props.get("Address", ""))
+            entry = self.sightings.get(path)
+            if entry is not None and entry["checked"]:
+                target = entry["target"]
+            else:
+                target = None
+                for dev in self.devices.values():
+                    keys = self.keys.get(dev["mac"])
+                    if keys.get("irk") and rpa_matches(address, keys["irk"]):
+                        target = dev
+                        break
+                if entry is not None:
+                    entry.update({"target": target, "checked": True})
+                if target is not None:
+                    log.info("recognised %s broadcasting as %s", target["name"], address)
+            if target is None:
+                return  # somebody else's AirPods
+            rssi = int(props.get("RSSI", -127)) if "RSSI" in props else None
+            now = time.monotonic()
+            lid = self.lid
+            keys = self.keys.get(target["mac"])
+            exact = decrypt_proximity(adv["encrypted"], keys.get("enc", ""), adv["primaryLeft"])
+            log.debug("sighting %s rssi=%s lid=%s counter=%s inCase=%s conn=%s exact=%s",
+                      address, rssi, adv["lidOpen"], adv["lidCounter"], adv["thisInCase"],
+                      adv["connectionState"], exact)
+            # Arming: a lid-open only counts after we saw it closed, after a
+            # quiet spell, or when the case's own open counter moves.
+            gap = now - lid["lastSeen"] if lid["lastSeen"] else now - lid["monitorSince"]
+            if (adv["lidOpen"] is False or gap >= 3.0
+                    or (adv["lidOpen"] and lid["counter"] is not None
+                        and adv["lidCounter"] != lid["counter"])):
+                lid["armedAt"] = now
+                lid["attempts"] = 0
+            lid["lastSeen"] = now
+            if adv["thisInCase"]:
+                lid["counter"] = adv["lidCounter"]
+            if not adv["lidOpen"] or lid["armedAt"] is None or lid["connecting"]:
+                return
+            if rssi is not None and rssi < int(self.cfg["rssiThreshold"]):
+                log.info("lid open but too far away (rssi %d < %d)", rssi, self.cfg["rssiThreshold"])
+                return
+            if adv["connectionState"] in BUSY_STATES:
+                log.info("lid open but AirPods are busy on another device (%s)", adv["connectionState"])
+                return
+            lid["armedAt"] = None
+            lid["attempts"] += 1
+            self.connect_target(target)
+
+        def connect_target(self, target):
+            path = None
+            for p, d in self.devices.items():
+                if d is target:
+                    path = p
+            if path is None or target["connected"]:
+                return
+            log.info("lid opened nearby: connecting %s", target["name"])
+            self.lid["connecting"] = True
+            dev = dbus.Interface(system.get_object(BLUEZ, path), DEV_IF)
+
+            def ok():
+                log.info("connect succeeded")
+                self.lid["connecting"] = False
+
+            def err(e):
+                log.warning("connect failed: %s", e.get_dbus_message() if hasattr(e, "get_dbus_message") else e)
+                self.lid["connecting"] = False
+                # One more try on the next broadcast while the lid stays open.
+                if self.lid["attempts"] < 2:
+                    self.lid["armedAt"] = time.monotonic()
+
+            dev.Connect(reply_handler=ok, error_handler=err, timeout=25)
+
+        # ---- suspend
+        def on_prepare_for_sleep(self, sleeping):
+            if bool(sleeping):
+                log.info("suspending")
+                if self.monitor:
+                    self.monitor.unregister()
+                    self.monitor = None
+                self.drop_sightings()
+            else:
+                log.info("resumed")
+                self.lid.update({"armedAt": None, "lastSeen": 0.0, "counter": None, "attempts": 0,
+                                 "monitorSince": time.monotonic(), "connecting": False})
+                GLib.timeout_add_seconds(2, lambda: (self.refresh_monitor(), False)[1])
+
+    # ------------------------------------------------------------ AAP session
+    class AapSession:
+        def __init__(self, daemon, mac):
+            self.d = daemon
+            self.mac = mac
+            self.sock = None
+            self.watch = None
+            self.timeout = None
+            self.ready = False
+            self.attempt = 0
+            self.primary_left = True
+            self.closed = False
+
+        def start(self):
+            log.info("opening AAP channel to %s", self.mac)
+            try:
+                s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP)
+                s.setblocking(False)
+                err = s.connect_ex((self.mac, AAP_PSM))
+            except OSError as e:
+                log.warning("AAP socket error: %s", e)
+                GLib.idle_add(lambda: (self.fail(), False)[1])
+                return
+            self.sock = s
+            if err not in (0, errno.EINPROGRESS, errno.EAGAIN):
+                log.warning("AAP connect error: %s", os.strerror(err))
+                GLib.idle_add(lambda: (self.fail(), False)[1])
+                return
+            self.watch = GLib.io_add_watch(s.fileno(), GLib.PRIORITY_DEFAULT,
+                                           GLib.IO_OUT | GLib.IO_ERR | GLib.IO_HUP, self.on_connected)
+            self.timeout = GLib.timeout_add_seconds(8, self.on_timeout)
+
+        def on_timeout(self):
+            self.timeout = None
+            if not self.ready:
+                log.warning("AAP connect timed out")
+                self.fail()
+            return False
+
+        def on_connected(self, fd, cond):
+            self.watch = None
+            err = self.sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) if self.sock else -1
+            if err != 0 or cond & (GLib.IO_ERR | GLib.IO_HUP):
+                log.warning("AAP connect failed: %s", os.strerror(err) if err > 0 else cond)
+                self.fail()
+                return False
+            self.watch = GLib.io_add_watch(fd, GLib.PRIORITY_DEFAULT,
+                                           GLib.IO_IN | GLib.IO_ERR | GLib.IO_HUP, self.on_readable)
+            self.send(PKT_HANDSHAKE)
+            return False
+
+        def send(self, pkt):
+            if not self.sock:
+                return
+            try:
+                self.sock.send(pkt)
+            except OSError as e:
+                log.warning("AAP send failed: %s", e)
+                self.fail()
+
+        def on_readable(self, fd, cond):
+            if cond & GLib.IO_IN:
+                for _ in range(64):
+                    try:
+                        pkt = self.sock.recv(4096)
+                    except BlockingIOError:
+                        break
+                    except OSError as e:
+                        log.info("AAP channel closed: %s", e)
+                        self.watch = None
+                        self.fail()
+                        return False
+                    if not pkt:
+                        log.info("AAP channel closed by AirPods")
+                        self.watch = None
+                        self.fail()
+                        return False
+                    self.handle(pkt)
+                    if self.closed:
+                        return False
+                return True
+            log.info("AAP channel hung up")
+            self.watch = None
+            self.fail()
+            return False
+
+        def handle(self, pkt):
+            parsed = parse_aap(pkt)
+            if parsed is None:
+                return
+            kind, payload = parsed
+            if kind == "handshake-ack":
+                if self.d.cfg["listeningModeFeatures"]:
+                    self.send(PKT_FEATURES)
+                self.send(PKT_NOTIFY)
+                self.send(PKT_KEYS)
+                self.ready = True
+                self.attempt = 0
+                if self.timeout:
+                    GLib.source_remove(self.timeout)
+                    self.timeout = None
+                log.info("AAP channel ready")
+                self.d.on_aap_ready()
+                return
+            if kind == "battery":
+                pods = [c["component"] for c in payload if c["component"] in ("left", "right")]
+                if pods:
+                    self.primary_left = pods[0] == "left"
+            if kind != "keys":  # never log key material
+                log.debug("AAP %s %s", kind, payload)
+            self.d.on_aap_packet(kind, payload)
+
+        def fail(self):
+            if self.closed:
+                return
+            self.close()
+            self.d.aap_failed(self)
+
+        def close(self):
+            self.closed = True
+            self.ready = False
+            if self.watch:
+                GLib.source_remove(self.watch)
+                self.watch = None
+            if self.timeout:
+                GLib.source_remove(self.timeout)
+                self.timeout = None
+            if self.sock:
+                try:
+                    self.sock.close()
+                except OSError:
+                    pass
+                self.sock = None
+
+    # ------------------------------------------------------- ear detection
+    class EarPause:
+        def __init__(self, daemon):
+            self.d = daemon
+            self.prev_in = None
+            self.armed = None
+            self.paused = []
+
+        def reset(self):
+            self.prev_in = None
+            self.armed = None
+            self.paused = []
+
+        def on_ear(self, states):
+            new_in = sum(1 for s in states if s == "in-ear")
+            action, self.armed = ear_pause_decision(self.prev_in, new_in, self.armed)
+            self.prev_in = new_in
+            if not action or not self.d.cfg["earDetectionPause"]:
+                return
+            if action == "pause" or action == "stop":
+                if self.airpods_is_output():
+                    self.paused = self.pause_playing()
+                    if action == "stop":
+                        self.paused = []
+                    if not self.paused:
+                        self.armed = None
+                else:
+                    self.armed = None
+            elif action == "stop-armed":
+                self.paused = []
+            elif action == "resume":
+                self.resume()
+
+        def airpods_is_output(self):
+            mac = (self.d.state.get("address") or "").upper().replace(":", "_")
+            if not mac:
+                return False
+            try:
+                out = subprocess.run(["pactl", "get-default-sink"], capture_output=True,
+                                     text=True, timeout=2).stdout.strip().upper()
+            except (OSError, subprocess.SubprocessError):
+                return False
+            return mac in out.replace(":", "_")
+
+        def players(self):
+            try:
+                names = session.list_names()
+            except dbus.DBusException:
+                return []
+            return [str(n) for n in names
+                    if str(n).startswith("org.mpris.MediaPlayer2.")
+                    and not str(n).startswith("org.mpris.MediaPlayer2.playerctld")]
+
+        def pause_playing(self):
+            paused = []
+            for name in self.players():
+                try:
+                    obj = session.get_object(name, "/org/mpris/MediaPlayer2")
+                    status = str(dbus.Interface(obj, PROPS_IF).Get("org.mpris.MediaPlayer2.Player",
+                                                                   "PlaybackStatus", timeout=1))
+                    if status == "Playing":
+                        dbus.Interface(obj, "org.mpris.MediaPlayer2.Player").Pause(timeout=1)
+                        paused.append(name)
+                except dbus.DBusException as e:
+                    log.debug("mpris %s: %s", name, e)
+            if paused:
+                log.info("ear detection: paused %s", ", ".join(paused))
+            return paused
+
+        def resume(self):
+            for name in self.paused:
+                try:
+                    obj = session.get_object(name, "/org/mpris/MediaPlayer2")
+                    status = str(dbus.Interface(obj, PROPS_IF).Get("org.mpris.MediaPlayer2.Player",
+                                                                   "PlaybackStatus", timeout=1))
+                    if status == "Paused":
+                        dbus.Interface(obj, "org.mpris.MediaPlayer2.Player").Play(timeout=1)
+                        log.info("ear detection: resumed %s", name)
+                except dbus.DBusException as e:
+                    log.debug("mpris %s: %s", name, e)
+            self.paused = []
+
+    # ------------------------------------------- BlueZ advertisement monitor
+    MON_ROOT = "/org/omarchy/macosairpods/monitor"
+
+    class MonitorApp(dbus.service.Object):
+        def __init__(self, owner):
+            self.owner = owner
+            super().__init__(system, MON_ROOT)
+
+        @dbus.service.method(OM_IF, out_signature="a{oa{sa{sv}}}")
+        def GetManagedObjects(self):
+            return {dbus.ObjectPath(MON_ROOT + "/0"): {
+                "org.bluez.AdvertisementMonitor1": self.owner.mon_obj.props()}}
+
+    class MonitorObj(dbus.service.Object):
+        IFACE = "org.bluez.AdvertisementMonitor1"
+
+        def __init__(self, owner):
+            self.owner = owner
+            super().__init__(system, MON_ROOT + "/0")
+
+        def props(self):
+            pattern = dbus.Struct((dbus.Byte(0), dbus.Byte(0xFF),
+                                   dbus.Array([dbus.Byte(b) for b in (0x4C, 0x00, 0x07, 0x19)], signature="y")),
+                                  signature="yyay")
+            return {
+                "Type": dbus.String("or_patterns"),
+                "Patterns": dbus.Array([pattern], signature="(yyay)"),
+                # Report every advertisement so lid changes arrive promptly.
+                "RSSISamplingPeriod": dbus.UInt16(0),
+            }
+
+        @dbus.service.method(PROPS_IF, in_signature="s", out_signature="a{sv}")
+        def GetAll(self, iface):
+            return self.props() if iface == self.IFACE else {}
+
+        @dbus.service.method(PROPS_IF, in_signature="ss", out_signature="v")
+        def Get(self, iface, prop):
+            return self.props()[prop]
+
+        @dbus.service.method(IFACE)
+        def Release(self):
+            log.info("advertisement monitor released by BlueZ")
+            self.owner.active = False
+            self.owner.registered = False
+            self.owner.d.state["lidMonitor"] = "off"
+            self.owner.d.publish()
+
+        @dbus.service.method(IFACE)
+        def Activate(self):
+            log.info("advertisement monitor active (passive scan for lid-open)")
+            self.owner.active = True
+            self.owner.registered = True
+            self.owner.d.state["lidMonitor"] = "on"
+            self.owner.d.publish()
+
+        @dbus.service.method(IFACE, in_signature="o")
+        def DeviceFound(self, path):
+            self.owner.d.watch_sighting(str(path))
+
+        @dbus.service.method(IFACE, in_signature="o")
+        def DeviceLost(self, path):
+            self.owner.d.unwatch_sighting(str(path))
+
+    class LidMonitor:
+        app = None
+        mon_obj = None
+
+        def __init__(self, daemon):
+            self.d = daemon
+            self.registered = False
+            self.pending = False
+            self.cancelled = False
+            self.active = False
+            if LidMonitor.app is None:
+                LidMonitor.mon_obj = MonitorObj(self)
+                LidMonitor.app = MonitorApp(self)
+            LidMonitor.mon_obj.owner = self
+            LidMonitor.app.owner = self
+
+        def manager(self):
+            return dbus.Interface(system.get_object(BLUEZ, self.d.adapter_path),
+                                  "org.bluez.AdvertisementMonitorManager1")
+
+        # Both calls are asynchronous: BlueZ reads our monitor object back over
+        # D-Bus before it answers, so a blocking call would deadlock.
+        def register(self):
+            if self.registered or self.pending or not self.d.adapter_path:
+                return
+            self.pending = True
+            self.cancelled = False
+
+            def ok():
+                self.pending = False
+                self.registered = True
+                log.info("lid monitor registered")
+                if self.cancelled:
+                    self.unregister()
+
+            def err(e):
+                self.pending = False
+                name = e.get_dbus_name()
+                if name in ("org.freedesktop.DBus.Error.UnknownMethod",
+                            "org.freedesktop.DBus.Error.UnknownInterface",
+                            "org.freedesktop.DBus.Error.UnknownObject"):
+                    log.warning("BlueZ AdvertisementMonitor unavailable; lid-open connect is off "
+                                "(bluetoothd needs --experimental)")
+                elif name == "org.bluez.Error.AlreadyExists":
+                    self.registered = True
+                else:
+                    log.warning("RegisterMonitor failed: %s", e.get_dbus_message())
+                self.d.state["lidMonitor"] = "on" if self.registered else "unavailable"
+                self.d.publish()
+
+            try:
+                self.manager().RegisterMonitor(dbus.ObjectPath(MON_ROOT), reply_handler=ok,
+                                               error_handler=err, timeout=10)
+            except dbus.DBusException as e:
+                self.pending = False
+                log.warning("RegisterMonitor failed: %s", e)
+
+        def unregister(self):
+            if self.pending:
+                self.cancelled = True
+                return
+            if not self.registered:
+                return
+            self.registered = False
+            self.active = False
+            try:
+                self.manager().UnregisterMonitor(
+                    dbus.ObjectPath(MON_ROOT), timeout=5,
+                    reply_handler=lambda: log.info("lid monitor unregistered"),
+                    error_handler=lambda e: log.debug("UnregisterMonitor: %s", e))
+            except dbus.DBusException as e:
+                log.debug("UnregisterMonitor: %s", e)
+
+    # -------------------------------------------------- battery provider
+    BAT_ROOT = "/org/omarchy/macosairpods/battery"
+
+    class BatteryProvider(dbus.service.Object):
+        def __init__(self, daemon):
+            self.d = daemon
+            self.registered = False
+            self.exported = None   # (path, device_path, percentage)
+            super().__init__(system, BAT_ROOT)
+
+        @dbus.service.method(OM_IF, out_signature="a{oa{sa{sv}}}")
+        def GetManagedObjects(self):
+            if not self.exported:
+                return dbus.Dictionary({}, signature="oa{sa{sv}}")
+            path, dev, pct = self.exported
+            return {dbus.ObjectPath(path): {"org.bluez.BatteryProvider1": self.props(dev, pct)}}
+
+        @dbus.service.signal(OM_IF, signature="oa{sa{sv}}")
+        def InterfacesAdded(self, path, ifaces):
+            pass
+
+        @dbus.service.signal(OM_IF, signature="oas")
+        def InterfacesRemoved(self, path, ifaces):
+            pass
+
+        @staticmethod
+        def props(dev, pct):
+            return {"Device": dbus.ObjectPath(dev), "Percentage": dbus.Byte(pct),
+                    "Source": dbus.String("AirPods")}
+
+        def register(self):
+            if self.registered or not self.d.adapter_path:
+                return
+
+            def ok():
+                self.registered = True
+                log.info("battery provider registered")
+                self.sync()
+
+            def err(e):
+                log.info("battery provider unavailable: %s", e.get_dbus_message())
+
+            try:
+                mgr = dbus.Interface(system.get_object(BLUEZ, self.d.adapter_path),
+                                     "org.bluez.BatteryProviderManager1")
+                mgr.RegisterBatteryProvider(dbus.ObjectPath(BAT_ROOT), reply_handler=ok,
+                                            error_handler=err, timeout=10)
+            except dbus.DBusException as e:
+                log.info("battery provider unavailable: %s", e)
+
+        def sync(self):
+            if not self.registered:
+                return
+            st = self.d.state
+            want = None
+            if st["connected"] and st["lowest"] is not None and self.d.active_path:
+                want = (BAT_ROOT + "/" + mac_to_path_part(st["address"]), self.d.active_path, int(st["lowest"]))
+            if want == self.exported:
+                return
+            if self.exported and (not want or want[0] != self.exported[0]):
+                self.InterfacesRemoved(dbus.ObjectPath(self.exported[0]),
+                                       dbus.Array(["org.bluez.BatteryProvider1"], signature="s"))
+                old = self.exported
+                self.exported = None
+                if hasattr(self, "_bat_objs") and old[0] in self._bat_objs:
+                    self._bat_objs.pop(old[0]).remove_from_connection()
+            if want:
+                if self.exported is None:
+                    self.exported = want
+                    self._ensure_bat_obj(want)
+                    self.InterfacesAdded(dbus.ObjectPath(want[0]),
+                                         {"org.bluez.BatteryProvider1": self.props(want[1], want[2])})
+                else:
+                    self.exported = want
+                    self._bat_objs[want[0]].changed(want[2])
+
+        def _ensure_bat_obj(self, want):
+            if not hasattr(self, "_bat_objs"):
+                self._bat_objs = {}
+            if want[0] not in self._bat_objs:
+                self._bat_objs[want[0]] = BatteryObj(self, want[0])
+
+    class BatteryObj(dbus.service.Object):
+        IFACE = "org.bluez.BatteryProvider1"
+
+        def __init__(self, provider, path):
+            self.provider = provider
+            super().__init__(system, path)
+
+        def current(self):
+            ex = self.provider.exported
+            return BatteryProvider.props(ex[1], ex[2]) if ex else {}
+
+        @dbus.service.method(PROPS_IF, in_signature="s", out_signature="a{sv}")
+        def GetAll(self, iface):
+            return self.current() if iface == self.IFACE else {}
+
+        @dbus.service.method(PROPS_IF, in_signature="ss", out_signature="v")
+        def Get(self, iface, prop):
+            return self.current()[prop]
+
+        @dbus.service.signal(PROPS_IF, signature="sa{sv}as")
+        def PropertiesChanged(self, iface, changed, invalidated):
+            pass
+
+        def changed(self, pct):
+            self.PropertiesChanged(self.IFACE, {"Percentage": dbus.Byte(pct)},
+                                   dbus.Array([], signature="s"))
+
+    # ------------------------------------------------------- session API
+    class Api(dbus.service.Object):
+        def __init__(self):
+            self.bus_name = dbus.service.BusName(API_NAME, session, do_not_queue=True)
+            super().__init__(session, API_PATH)
+
+        @dbus.service.method(API_NAME, out_signature="s")
+        def GetState(self):
+            return json.dumps(daemon.state)
+
+        @dbus.service.method(API_NAME, in_signature="s")
+        def SetListeningMode(self, mode):
+            try:
+                daemon.set_listening_mode(str(mode))
+            except (ValueError, RuntimeError) as e:
+                raise dbus.DBusException(str(e), name=API_NAME + ".Error")
+
+        @dbus.service.method(API_NAME, in_signature="u")
+        def SetAdaptiveStrength(self, level):
+            try:
+                daemon.set_adaptive_strength(int(level))
+            except RuntimeError as e:
+                raise dbus.DBusException(str(e), name=API_NAME + ".Error")
+
+        @dbus.service.method(API_NAME, in_signature="b")
+        def SetConversationAwareness(self, on):
+            try:
+                daemon.set_switch(0x28, bool(on))
+            except RuntimeError as e:
+                raise dbus.DBusException(str(e), name=API_NAME + ".Error")
+
+        @dbus.service.method(API_NAME, in_signature="b")
+        def SetAllowOff(self, on):
+            """The "Off" listening mode option, as in the AirPods settings."""
+            try:
+                daemon.set_switch(0x34, bool(on))
+            except RuntimeError as e:
+                raise dbus.DBusException(str(e), name=API_NAME + ".Error")
+
+        @dbus.service.method(API_NAME, in_signature="s")
+        def TestEvent(self, kind):
+            """Replay an alert for visual checks: 'connected' or 'low-battery'."""
+            if kind not in ("connected", "low-battery"):
+                raise dbus.DBusException("unknown event", name=API_NAME + ".Error")
+            daemon.emit_event(kind, {"level": daemon.state.get("lowest"), "test": True})
+
+        @dbus.service.signal(API_NAME, signature="s")
+        def StateChanged(self, state):
+            pass
+
+    try:
+        api = Api()
+    except dbus.exceptions.NameExistsException:
+        print("macos-airpodsd is already running", file=sys.stderr)
+        return 1
+    daemon = Daemon()
+    daemon.publish()
+    daemon.start()
+    loop = GLib.MainLoop()
+
+    def stop(*_):
+        log.info("stopping")
+        if daemon.monitor:
+            daemon.monitor.unregister()
+        daemon.close_aap()
+        try:
+            os.unlink(daemon.state_path)
+        except OSError:
+            pass
+        loop.quit()
+        return False
+
+    try:
+        from gi.repository import GLibUnix
+        add_signal = GLibUnix.signal_add
+    except ImportError:
+        add_signal = GLib.unix_signal_add
+    add_signal(GLib.PRIORITY_HIGH, 15, stop)
+    add_signal(GLib.PRIORITY_HIGH, 2, stop)
+    loop.run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

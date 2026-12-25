@@ -1,0 +1,18 @@
+[Unit]
+Description=macOS-style AirPods integration (lid-open connect, battery, listening modes)
+Documentation=file://%h/.config/omarchy/bin/macos-airpodsd
+After=dbus.socket bluetooth.target
+Requires=dbus.socket
+PartOf=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.omarchy.MacosAirPods1
+ExecStart=%h/.config/omarchy/bin/macos-airpodsd
+# A crash or kill -9 must not leave a stale "connected" state for the bar.
+ExecStopPost=/usr/bin/rm -f %t/macos-airpods/state.json
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

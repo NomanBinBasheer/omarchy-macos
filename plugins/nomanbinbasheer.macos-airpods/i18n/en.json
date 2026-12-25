@@ -1,0 +1,17 @@
+{
+  "tooltip": "%1 · %2%",
+  "sound": "Sound",
+  "output": "Output",
+  "builtInSpeakers": "Built-in Speakers",
+  "listeningMode": "Listening Mode",
+  "off": "Off",
+  "on": "On",
+  "transparency": "Transparency",
+  "adaptive": "Adaptive",
+  "noiseCancellation": "Noise Cancellation",
+  "conversationAwareness": "Conversation Awareness",
+  "connected": "Connected",
+  "lowBattery": "Low Battery",
+  "deviceSettings": "%1 Settings…",
+  "soundSettings": "Sound Settings…"
+}
