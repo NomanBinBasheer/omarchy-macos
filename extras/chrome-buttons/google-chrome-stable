@@ -1,0 +1,3 @@
+#!/bin/bash
+export DCONF_PROFILE="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/chrome-dconf/profile"
+exec /usr/bin/google-chrome-stable "$@"
