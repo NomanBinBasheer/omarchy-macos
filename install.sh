@@ -430,9 +430,9 @@ for target_path, snippet_path in pairs:
             content = f.read()
 
     if marker_re.search(content):
-        content = marker_re.sub(snippet, content, count=1)
+        content = marker_re.sub(lambda _: snippet, content, count=1)
     elif target_path.endswith("hyprland.lua") and legacy_re.search(content):
-        content = legacy_re.sub(snippet + "\n", content, count=1)
+        content = legacy_re.sub(lambda _: snippet + "\n", content, count=1)
     elif target_path.endswith("bindings.lua") and "macos-window-snap" in content:
         # Already has user's snapping bindings without markers — avoid duplicating
         continue
