@@ -17,7 +17,7 @@ PanelWindow {
 
   property var dock: null
 
-  readonly property string uiFont: "Adwaita Sans"
+  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property color themeBg: Commons.Color.popups.background
   readonly property color themeFg: Commons.Color.popups.text
   readonly property bool isDark: (themeBg.r * 0.299 + themeBg.g * 0.587 + themeBg.b * 0.114) < 0.5

@@ -16,7 +16,7 @@ BarWidget {
   property int viewYear: now.getFullYear()
   property int viewMonth: now.getMonth()
 
-  readonly property string uiFont: "Adwaita Sans"
+  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property color fg: bar ? bar.barForeground : Commons.Color.foreground
   readonly property color popupBg: Commons.Color.popups.background
   readonly property bool isDark: (popupBg.r * 0.299 + popupBg.g * 0.587 + popupBg.b * 0.114) < 0.5
@@ -117,7 +117,7 @@ BarWidget {
     width: parent.width - Style.space(2)
     height: Math.max(Style.space(20), parent.height - Style.space(6))
     radius: Style.space(6)
-    color: (root.popupOpen || mouseArea.containsMouse) ? root.pillHover : "transparent"
+    color: (root.popupOpen) ? root.pillHover : "transparent"
     Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
     Text {

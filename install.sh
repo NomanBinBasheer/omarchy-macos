@@ -20,6 +20,8 @@ USE_CHROME=1
 USE_AIRPODS=1
 USE_MISSION=1
 USE_LOCK=0
+UPDATE_BUNDLED=0
+LIGHT=0
 
 usage() {
   cat <<'EOF'
@@ -38,6 +40,10 @@ Options:
   --no-airpods     Skip the AirPods menu and its background service
   --with-lock      Use the lock screen that can unlock without pressing Enter (off by default)
   --no-restart     Do not reload Hyprland or restart omarchy-shell after installing
+  --light          Lighter Liquid Glass for integrated GPUs: blur size 7 (not 11),
+                   no window shadows
+  --update-bundled Also overwrite bundled third-party plugins (e.g. abdullah.*) you
+                   already have installed (by default your copies are kept)
   -h, --help       Show this help message
 EOF
 }
@@ -53,6 +59,8 @@ for arg in "$@"; do
     --no-airpods)   USE_AIRPODS=0 ;;
     --no-mission-control) USE_MISSION=0 ;;
     --with-lock)    USE_LOCK=1 ;;
+    --update-bundled) UPDATE_BUNDLED=1 ;;
+    --light)        LIGHT=1 ;;
     -h|--help)      usage; exit 0 ;;
     *)
       echo "Unknown option: $arg" >&2
@@ -130,6 +138,13 @@ for plugin_dir in "$REPO_DIR/plugins"/*; do
   if [[ "$USE_LOCK" -eq 0 && "$name" == "nomanbinbasheer.lock" && ! -d "$PLUGINS_DST/$name" ]]; then continue; fi
   if [[ "$USE_AIRPODS" -eq 0 && "$name" == "nomanbinbasheer.macos-airpods" ]]; then continue; fi
   if [[ "$USE_MISSION" -eq 0 && "$name" == "nomanbinbasheer.macos-mission-control" ]]; then continue; fi
+  # Bundled plugins from other authors (abdullah.*) may already be installed in
+  # a newer or customised form; rsync --delete would replace them and delete
+  # their extra files. Keep the user's copy unless asked otherwise.
+  if [[ "$name" != nomanbinbasheer.* && -d "$PLUGINS_DST/$name" && "$UPDATE_BUNDLED" -eq 0 ]]; then
+    warn "Keeping your existing $name (use --update-bundled to replace it)"
+    continue
+  fi
   if command -v rsync >/dev/null 2>&1; then
     rsync -a --delete --exclude='__pycache__' --exclude='*.pyc' "$plugin_dir/" "$PLUGINS_DST/$name/"
   else
@@ -211,12 +226,15 @@ layout["left"] = [
     {"id": "nomanbinbasheer.macos-active-app"},
     {"id": "nomanbinbasheer.macos-workspaces"},
 ]
-layout["centerBegin"] = [{"id": "omarchy.indicators"}]
+# The centre is empty in the macOS layout, so Omarchy's status indicators (stay
+# awake, recording, Do Not Disturb...) sit with the menu bar extras on the right.
+layout["centerBegin"] = []
 layout["center"] = []
 layout["centerEnd"] = []
 
 # Replace stock right-side status widgets with macOS equivalents while preserving any extra user widgets
 replaced_right_ids = {
+    "omarchy.indicators",
     "omarchy.tray",
     "omarchy.system-update",
     "omarchy.network",
@@ -242,6 +260,7 @@ extra_right = [item for item in existing_right if isinstance(item, dict) and ite
 agents_id = "nomanbinbasheer.agents" if use_agents else "omarchy.agents"
 
 layout["right"] = [
+    {"id": "omarchy.indicators"},
     {"id": "omarchy.tray"},
     {"id": "omarchy.system-update"},
     *extra_right,
@@ -285,7 +304,11 @@ dock["background"] = "glassy"
 dock.setdefault("visibility", "hidden")
 
 plugins = data.setdefault("plugins", [])
-services = ["nomanbinbasheer.dock", "nomanbinbasheer.macos-inline-lights", "nomanbinbasheer.notifications"]
+# A third-party plugin is only enabled when shell.json lists it. The menu must be
+# listed too: omarchy.menu is disabled below, so without this Super+Space (and
+# every menu binding, the Apple menu's Settings/Appearance/App Store items and
+# Control Center shortcuts) opens nothing.
+services = ["nomanbinbasheer.dock", "nomanbinbasheer.macos-inline-lights", "nomanbinbasheer.notifications", "nomanbinbasheer.menu"]
 if use_mission:
     services.append("nomanbinbasheer.macos-mission-control")
 if use_lock:
@@ -350,7 +373,13 @@ ok "Updated shell.toml (bar height = 28px)"
 
 # 8. Update Hyprland Liquid Glass blur, traffic-light titlebars, looknfeel, and snapping bindings (idempotent)
 log "Updating Hyprland configs in $HYPR_CFG/"
-python3 - "$HYPR_CFG/hyprland.lua" "$REPO_DIR/hypr/macos-blur.lua" "$HYPR_CFG/looknfeel.lua" "$REPO_DIR/hypr/macos-looknfeel.lua" "$HYPR_CFG/bindings.lua" "$REPO_DIR/hypr/macos-bindings.lua" <<'PYEOF'
+BLUR_SNIPPET="$REPO_DIR/hypr/macos-blur.lua"
+if [[ "$LIGHT" -eq 1 ]]; then
+  BLUR_SNIPPET="$(mktemp)"
+  sed -e 's/size = 11,/size = 7,/' "$REPO_DIR/hypr/macos-blur.lua" \
+    | python3 -c 'import re,sys; sys.stdout.write(re.sub(r"(shadow = \{\s*enabled = )true", r"\1false", sys.stdin.read()))' > "$BLUR_SNIPPET"
+fi
+python3 - "$HYPR_CFG/hyprland.lua" "$BLUR_SNIPPET" "$HYPR_CFG/looknfeel.lua" "$REPO_DIR/hypr/macos-looknfeel.lua" "$HYPR_CFG/bindings.lua" "$REPO_DIR/hypr/macos-bindings.lua" <<'PYEOF'
 import os
 import re
 import sys
@@ -486,6 +515,10 @@ if [[ "$NO_RESTART" -eq 0 ]]; then
   ok "omarchy-shell restarted"
 elif [[ "$USE_MISSION" -eq 1 ]]; then
   warn "Run $PLUGINS_DST/nomanbinbasheer.macos-mission-control/setup.sh on in your session to set the trackpad swipes"
+fi
+
+if [[ -e "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/toggles/hypr/no-animations.lua" ]]; then
+  warn "Omarchy animations are off, so the spring/fade motion won't play. Turn them on with: omarchy toggle animations on"
 fi
 
 echo

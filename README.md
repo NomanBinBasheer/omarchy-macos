@@ -23,7 +23,7 @@ A **macOS 26 Tahoe (Liquid Glass)** desktop transformation for **Omarchy 4.6+** 
 - **macOS World Clock** (`nomanbinbasheer.macos-world-clock`) — Replaces stock `omarchy.elsewhen` with floating day/night Liquid Glass city cards, multi-color weather icons, interactive 3D spinning globe, draggable daylight time-scrubber, and glass city search (preserves your configured cities).
 - **macOS Superwhisper** (`nomanbinbasheer.macos-superwhisper`) — Automatically upgrades `superwhisper.panel` (if installed) with an Apple Green toggle, System Settings colored SF Symbol badges (**Language**, **Tone**, **Microphone**, **View History**, **Settings**), and a frosted click-to-copy dictation card.
 - **macOS System Usage — CPU & Memory** (`abdullah.system-usage`) — Floating Liquid Glass Activity Monitor with a live `CPU | RAM` segmented switcher, 2×2 colored SF Symbol metric tiles, ranked top process pills, and a 4-column per-core meter grid.
-- **macOS Prayer Times** (`abdullah.prayer-times`) — Floating Liquid Glass timetable with sky-colored SF Symbol badges for each prayer (**Fajr**, **Sunrise**, **Dhuhr**, **Asr**, **Maghrib**, **Isha**), upcoming prayer highlight pill, and a circular glass refresh button.
+- **macOS Prayer Times** (`abdullah.prayer-times`) — Floating Liquid Glass timetable with sky-colored SF Symbol badges for each prayer (**Fajr**, **Sunrise**, **Dhuhr**, **Asr**, **Maghrib**, **Isha**), upcoming prayer highlight pill, and a circular glass refresh button. Works offline: the city is detected by IP once and saved (`~/.config/omarchy/prayer-location.json`), and each month's timetable is downloaded once and cached, so it doesn't follow a VPN. Change the city with `python3 ~/.config/omarchy/plugins/abdullah.prayer-times/calendar.py --city Lahore --country Pakistan`, or re-detect with `--detect`.
 
 ### Dock & Applications Launcher (`nomanbinbasheer.dock`)
 - **Floating Liquid Glass Dock** — Raised-cosine hover magnification with neighbor spread, macOS launch bounce, floating glass tooltips, running dots, and frosted context menus.
@@ -126,6 +126,18 @@ Or to update only plugins and icons without touching `shell.json`/`hyprland.lua`
 
 ```bash
 git pull && ./install.sh --plugins-only
+```
+
+Bundled third-party plugins (`abdullah.*`) that you already have installed are kept as they are, since your copy may be newer or customised. To replace them with the bundled versions:
+
+```bash
+./install.sh --update-bundled
+```
+
+On integrated graphics (Intel UHD and similar), `--light` keeps the Liquid Glass look with a cheaper blur (size 7 instead of 11) and no window shadows:
+
+```bash
+./install.sh --light
 ```
 
 ### Uninstall / Revert to Stock Omarchy

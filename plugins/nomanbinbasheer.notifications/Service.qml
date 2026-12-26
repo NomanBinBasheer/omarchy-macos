@@ -11,6 +11,7 @@ import Quickshell.Wayland
 import Quickshell.Hyprland
 import Quickshell.Services.Notifications
 import qs.Commons
+import qs.Commons as Commons
 
 import "Store.js" as Store
 import "Security.js" as Security
@@ -1727,7 +1728,7 @@ Item {
                   textFormat: Text.PlainText
                   text: "Clear All"
                   color: clearHeader.isDark ? "#F5F7FC" : "#14161A"
-                  font.family: "Adwaita Sans"
+                  font.family: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
                   font.pixelSize: Style.space(11.5)
                   font.weight: Font.Medium
                   renderType: Text.NativeRendering

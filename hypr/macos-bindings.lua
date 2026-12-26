@@ -41,8 +41,9 @@ for _, dir in ipairs({
 end
 
 -- Launch macOS 26 Tahoe Finder via Super+Shift+F and Super+Alt+Shift+F (cwd)
-o.rebind("SUPER + SHIFT + F", "File manager", "tahoe-finder")
-o.rebind("SUPER + ALT + SHIFT + F", "File manager (cwd)", 'tahoe-finder "$(omarchy-cmd-terminal-cwd)"')
+-- Falls back to Omarchy's file manager where tahoe-finder isn't installed.
+o.rebind("SUPER + SHIFT + F", "File manager", "command -v tahoe-finder >/dev/null && exec tahoe-finder || exec omarchy launch files")
+o.rebind("SUPER + ALT + SHIFT + F", "File manager (cwd)", 'command -v tahoe-finder >/dev/null && exec tahoe-finder "$(omarchy-cmd-terminal-cwd)" || exec omarchy launch files cwd')
 
 -- Mission Control and App Exposé (the keyboard side; three fingers up and down on the
 -- trackpad are set by the plugin's setup.sh)

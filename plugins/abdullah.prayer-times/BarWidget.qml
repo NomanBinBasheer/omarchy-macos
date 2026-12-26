@@ -24,7 +24,7 @@ BarWidget {
 
   // macOS 26 Tahoe Liquid Glass design tokens
   readonly property string sfDir: "file://" + (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/assets/macos-sf/"
-  readonly property string uiFont: "Adwaita Sans"
+  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property color barFg: bar ? bar.barForeground : Commons.Color.foreground
   readonly property color appleBlue: "#0A84FF"
   readonly property color appleGreen: "#30D158"
@@ -84,18 +84,13 @@ BarWidget {
     }
   }
 
-  function refresh() {
-    if (locate.running || fetch.running) return
-    locate.running = true
-  }
-
-  function loadTimes() {
-    var calendarDate = Model.dateParts(now, utcOffset)
-    fetch.command = ["curl", "--fail", "--silent", "--show-error", "--max-time", "20",
-      "https://api.aladhan.com/v1/calendar/" + calendarDate.year + "/" + calendarDate.month
-      + "?latitude=" + location.latitude + "&longitude=" + location.longitude
-      + "&method=1&school=1"]
-    fetch.running = true
+  // Offline engine: calendar.py prints the saved city, this month's cached
+  // timetable (downloaded once per month) and the UTC offset. `force` re-downloads.
+  function refresh(force) {
+    if (calendarProc.running) return
+    var script = decodeURIComponent(Qt.resolvedUrl("calendar.py").toString().replace(/^file:\/\//, ""))
+    calendarProc.command = ["python3", script].concat(force === true ? ["--refresh"] : [])
+    calendarProc.running = true
   }
 
   Component.onCompleted: refresh()
@@ -130,50 +125,23 @@ BarWidget {
   }
 
   Process {
-    id: locate
-    command: ["curl", "--fail", "--silent", "--show-error", "--max-time", "15",
-      "https://ipwho.is/?fields=success,city,country,latitude,longitude,timezone"]
+    id: calendarProc
     stdout: StdioCollector {
+      waitForEnd: true
       onStreamFinished: {
         try {
           var result = JSON.parse(text)
-          if (result.success !== true || !result.city || typeof result.latitude !== "number"
-              || typeof result.longitude !== "number" || !result.timezone
-              || typeof result.timezone.offset !== "number") throw new Error("Invalid location")
-          var label = result.city + ", " + result.country
-          if (label !== root.city) root.days = []
-          root.city = label
-          root.location = result
-          root.errorText = ""
-          root.loadTimes()
-        } catch (error) {
-          root.errorText = "Unable to detect city by IP. Click refresh to retry."
-        }
-      }
-    }
-    onExited: function(exitCode) {
-      if (exitCode !== 0) root.errorText = "IP location unavailable. Click refresh to retry."
-    }
-  }
-
-  Process {
-    id: fetch
-    stdout: StdioCollector {
-      onStreamFinished: {
-        try {
-          var response = JSON.parse(text)
-          if (response.code !== 200 || !Array.isArray(response.data) || !response.data.length)
-            throw new Error("Invalid prayer timetable")
-          root.days = response.data
+          if (result.city && result.city !== root.city) root.days = []
+          root.city = result.city || ""
+          root.location = { timezone: { offset: Number(result.offset) || 0 } }
+          root.days = Array.isArray(result.days) ? result.days : []
           root.loadedDay = Model.dayKey(root.now, root.utcOffset)
-          root.errorText = ""
+          // "· showing saved times" is informational; only block when nothing is cached.
+          root.errorText = root.days.length ? "" : (result.error || "No saved timetable yet. Click refresh while online.")
         } catch (error) {
-          root.errorText = "Unable to update. Click refresh to retry."
+          root.errorText = "Unable to read prayer times. Click refresh to retry."
         }
       }
-    }
-    onExited: function(exitCode) {
-      if (exitCode !== 0) root.errorText = "Offline or service unavailable. Click refresh to retry."
     }
   }
 
@@ -261,7 +229,7 @@ BarWidget {
       width: parent.width - Style.space(4)
       height: Math.max(Style.space(20), parent.height - Style.space(6))
       radius: height / 2
-      color: root.opened ? root.barPillActive : (barMa.containsMouse ? root.barPillHover : "transparent")
+      color: root.opened ? root.barPillActive : "transparent"
       border.width: root.opened ? 1 : 0
       border.color: Qt.rgba(1, 1, 1, 0.32)
       Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
@@ -459,7 +427,7 @@ BarWidget {
                 // Circular Liquid Glass Refresh Button
                 Rectangle {
                   id: refreshBtn
-                  readonly property bool busy: locate.running || fetch.running
+                  readonly property bool busy: calendarProc.running
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
                   width: Style.space(34); height: width; radius: width / 2
@@ -487,7 +455,7 @@ BarWidget {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.refresh()
+                    onClicked: root.refresh(true)
                   }
                 }
               }
@@ -628,7 +596,7 @@ BarWidget {
               anchors.verticalCenter: parent.verticalCenter
               anchors.leftMargin: Style.space(14); anchors.rightMargin: Style.space(14)
               textFormat: Text.PlainText
-              text: "Auto location by IP · Karachi method (Hanafi)\nPrayer start times, not mosque jamaat times."
+              text: "Saved location · works offline · Karachi method (Hanafi)\nPrayer start times, not mosque jamaat times."
               color: root.textMuted
               font.family: root.uiFont
               font.pixelSize: Style.space(11)

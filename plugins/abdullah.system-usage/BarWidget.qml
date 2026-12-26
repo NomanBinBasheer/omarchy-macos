@@ -14,6 +14,12 @@ BarWidget {
 
   property var previousSamples: ({})
   property var cpu: null
+  property var cpuHistory: []
+  property var ramHistory: []
+  function pushHistory(list, value) {
+    var next = list.concat([Math.max(0, Math.min(100, Number(value) || 0))])
+    return next.length > 60 ? next.slice(next.length - 60) : next
+  }
   property var coreRows: []
   property var ram: null
   property var processor: ({model: "Processor", frequency: "Unavailable"})
@@ -38,7 +44,7 @@ BarWidget {
 
   // macOS 26 Tahoe Liquid Glass design tokens
   readonly property string sfDir: "file://" + (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/assets/macos-sf/"
-  readonly property string uiFont: "Adwaita Sans"
+  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property color barFg: bar ? bar.barForeground : Commons.Color.foreground
   readonly property color appleBlue: "#0A84FF"
   readonly property color applePurple: "#BF5AF2"
@@ -143,6 +149,7 @@ BarWidget {
     onLoaded: {
       var samples = Model.cpuSamples(text())
       root.cpu = Model.cpuPercent(root.previousSamples.cpu, samples.cpu)
+      if (root.cpu !== null) root.cpuHistory = root.pushHistory(root.cpuHistory, root.cpu)
       root.coreRows = Object.keys(samples).filter(function(name) { return name !== "cpu" }).map(function(name) {
         return {name: name, percent: Model.cpuPercent(root.previousSamples[name], samples[name])}
       })
@@ -152,7 +159,10 @@ BarWidget {
   FileView {
     id: memoryFile
     path: "/proc/meminfo"
-    onLoaded: root.ram = Model.memory(text())
+    onLoaded: {
+      root.ram = Model.memory(text())
+      if (root.ram) root.ramHistory = root.pushHistory(root.ramHistory, root.ram.percent)
+    }
   }
   FileView {
     id: processorFile
@@ -348,19 +358,54 @@ BarWidget {
     Rectangle {
       anchors.fill: parent
       radius: Style.space(6)
-      color: root.opened ? root.barPillActive : (activityMa.containsMouse ? root.barPillHover : "transparent")
+      color: root.opened ? root.barPillActive : "transparent"
       border.width: root.opened ? 1 : 0
       border.color: Qt.rgba(1, 1, 1, 0.28)
       Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
     }
 
-    SfIcon {
+    // Live CPU sparkline (last 30 s), like an iStat Menus graph.
+    Canvas {
+      id: barSpark
       anchors.centerIn: parent
-      iconSize: Style.space(15.5)
-      icon: root.barFgIsLight ? "waveform-path-ecg" : "waveform-path-ecg-dark"
-      opacity: root.opened ? 1.0 : 0.90
+      width: Style.space(22)
+      height: Style.space(13)
+      opacity: root.opened ? 1.0 : 0.92
       scale: activityMa.pressed ? 0.92 : 1.0
       Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
+      readonly property var points: root.cpuHistory.slice(-30)
+      readonly property color ink: root.bar ? root.bar.barForeground : "white"
+      onPointsChanged: requestPaint()
+      onInkChanged: requestPaint()
+      onPaint: {
+        var ctx = getContext("2d")
+        ctx.clearRect(0, 0, width, height)
+        var pts = points
+        var n = 30
+        var step = width / (n - 1)
+        var x0 = width - (pts.length - 1) * step
+        function y(v) { return height - 1 - (height - 2) * v / 100 }
+        // Baseline so the graph never looks empty.
+        ctx.strokeStyle = Qt.rgba(ink.r, ink.g, ink.b, 0.28)
+        ctx.lineWidth = 1
+        ctx.beginPath(); ctx.moveTo(0, height - 0.5); ctx.lineTo(width, height - 0.5); ctx.stroke()
+        if (pts.length < 2) return
+        ctx.beginPath()
+        ctx.moveTo(x0, height)
+        for (var i = 0; i < pts.length; i++) ctx.lineTo(x0 + i * step, y(pts[i]))
+        ctx.lineTo(width, height)
+        ctx.closePath()
+        ctx.fillStyle = Qt.rgba(ink.r, ink.g, ink.b, 0.30)
+        ctx.fill()
+        ctx.beginPath()
+        for (var j = 0; j < pts.length; j++) {
+          if (j === 0) ctx.moveTo(x0, y(pts[0])); else ctx.lineTo(x0 + j * step, y(pts[j]))
+        }
+        ctx.strokeStyle = Qt.rgba(ink.r, ink.g, ink.b, 0.95)
+        ctx.lineWidth = 1.4
+        ctx.lineJoin = "round"
+        ctx.stroke()
+      }
     }
 
     // Subtle Apple status dot only when CPU or RAM load is high (>= 85%)
@@ -652,20 +697,56 @@ BarWidget {
                     }
                   }
 
-                  // Sleek Tahoe 6px progress track
-                  Rectangle {
+                  // Live usage over the last minute, in the CPU/RAM accent colour.
+                  Canvas {
+                    id: usageGraph
                     width: parent.width
-                    height: Style.space(6)
-                    radius: height / 2
-                    color: Qt.rgba(1, 1, 1, 0.20)
-
-                    Rectangle {
-                      width: root.activePct > 0 ? Math.max(height, parent.width * Math.max(0, Math.min(100, root.activePct)) / 100) : 0
-                      height: parent.height
-                      radius: height / 2
-                      color: root.activeAccent
-                      Behavior on width { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
-                      Behavior on color { ColorAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+                    height: Style.space(42)
+                    readonly property var points: root.cpuPanel ? root.cpuHistory : root.ramHistory
+                    readonly property color accent: root.activeAccent
+                    onPointsChanged: requestPaint()
+                    onAccentChanged: requestPaint()
+                    onWidthChanged: requestPaint()
+                    onPaint: {
+                      var ctx = getContext("2d")
+                      ctx.clearRect(0, 0, width, height)
+                      var r = Math.min(8, height / 2)
+                      // Track
+                      ctx.fillStyle = Qt.rgba(1, 1, 1, 0.08)
+                      ctx.beginPath(); ctx.roundedRect(0, 0, width, height, r, r); ctx.fill()
+                      ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.10)
+                      ctx.lineWidth = 1
+                      for (var g = 1; g < 4; g++) {
+                        var gy = Math.round(height * g / 4) + 0.5
+                        ctx.beginPath(); ctx.moveTo(6, gy); ctx.lineTo(width - 6, gy); ctx.stroke()
+                      }
+                      var pts = points
+                      if (pts.length < 2) return
+                      var n = 60
+                      var step = (width - 2) / (n - 1)
+                      var x0 = width - 1 - (pts.length - 1) * step
+                      function y(v) { return height - 2 - (height - 6) * v / 100 }
+                      ctx.save()
+                      ctx.beginPath(); ctx.roundedRect(0, 0, width, height, r, r); ctx.clip()
+                      var grad = ctx.createLinearGradient(0, 0, 0, height)
+                      grad.addColorStop(0, Qt.rgba(accent.r, accent.g, accent.b, 0.55))
+                      grad.addColorStop(1, Qt.rgba(accent.r, accent.g, accent.b, 0.04))
+                      ctx.beginPath()
+                      ctx.moveTo(x0, height)
+                      for (var i = 0; i < pts.length; i++) ctx.lineTo(x0 + i * step, y(pts[i]))
+                      ctx.lineTo(width - 1, height)
+                      ctx.closePath()
+                      ctx.fillStyle = grad
+                      ctx.fill()
+                      ctx.beginPath()
+                      for (var j = 0; j < pts.length; j++) {
+                        if (j === 0) ctx.moveTo(x0, y(pts[0])); else ctx.lineTo(x0 + j * step, y(pts[j]))
+                      }
+                      ctx.strokeStyle = Qt.rgba(accent.r, accent.g, accent.b, 1)
+                      ctx.lineWidth = 1.8
+                      ctx.lineJoin = "round"
+                      ctx.stroke()
+                      ctx.restore()
                     }
                   }
                 }
