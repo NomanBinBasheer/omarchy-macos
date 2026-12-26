@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "abdullah.network",
+  "name": "macOS Network",
+  "version": "1.1.0",
+  "author": "abdullah",
+  "description": "Wi-Fi panel: instant cached list with live scans, ~0.4s joins to saved networks, clear failure reasons, cancel, hidden networks, password changes and drop recovery",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "macOS Network",
+    "description": "Wi-Fi panel with fast scanning and joining",
+    "category": "Network",
+    "allowMultiple": false
+  },
+  "omarchy": {
+    "clonedFrom": "omarchy.network"
+  }
+}

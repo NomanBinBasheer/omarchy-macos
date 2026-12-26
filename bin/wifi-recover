@@ -1,0 +1,44 @@
+#!/bin/sh
+# Bring Wi-Fi back when the network panel shows no Wi-Fi device or no link.
+# Light steps first. Only if the device is still missing does it reload the
+# Wi-Fi driver and restart the Wi-Fi services (one polkit prompt).
+has_wifi() { nmcli -t -f TYPE device 2>/dev/null | grep -qx wifi; }
+linked()   { nmcli -t -f TYPE,STATE device 2>/dev/null | grep -q '^wifi:connected'; }
+
+rfkill unblock wifi 2>/dev/null
+nmcli networking on 2>/dev/null
+nmcli radio wifi on 2>/dev/null
+for _ in 1 2 3 4 5 6; do has_wifi && break; sleep 0.5; done
+
+if ! has_wifi; then
+  # Which supplicant NetworkManager drives. With wpa_supplicant, a stray iwd
+  # (started by anything that ran `iwctl`) grabs the card and fights it, so
+  # stop iwd; with the iwd backend, iwd is the one to restart.
+  if grep -rqsE '^\s*wifi\.backend\s*=\s*iwd' /etc/NetworkManager/NetworkManager.conf /etc/NetworkManager/conf.d/; then
+    backend=iwd
+  else
+    backend=wpa_supplicant
+  fi
+  # The kernel driver of the Wi-Fi controller, and the modules that use it.
+  driver=$(lspci -k 2>/dev/null | awk '/Network controller/{f=1; next} f && /Kernel (driver in use|modules):/{print $NF; exit} /^[0-9a-f]/{f=0}')
+
+  pkexec sh -c '
+    backend=$1; driver=$2
+    [ "$backend" = wpa_supplicant ] && systemctl stop iwd.service 2>/dev/null
+    rfkill unblock wifi
+    if [ -n "$driver" ]; then
+      users=$(lsmod | awk -v d="$driver" "\$1==d {print \$4}" | tr , " ")
+      modprobe -r $users "$driver" 2>/dev/null
+      modprobe "$driver"
+    fi
+    systemctl restart "$backend.service" NetworkManager.service
+  ' sh "$backend" "$driver" || exit 1
+  for _ in $(seq 20); do has_wifi && break; sleep 0.5; done
+  nmcli radio wifi on 2>/dev/null
+fi
+
+has_wifi || { echo "Wi-Fi device still missing" >&2; exit 1; }
+nmcli device wifi rescan 2>/dev/null
+# NetworkManager autoconnects to the best known network; give it a moment.
+for _ in $(seq 20); do linked && exit 0; sleep 0.5; done
+exit 0

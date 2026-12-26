@@ -22,6 +22,7 @@ USE_MISSION=1
 USE_LOCK=0
 UPDATE_BUNDLED=0
 LIGHT=0
+WIFI_PANEL=0
 
 usage() {
   cat <<'EOF'
@@ -44,6 +45,8 @@ Options:
                    no window shadows
   --update-bundled Also overwrite bundled third-party plugins (e.g. abdullah.*) you
                    already have installed (by default your copies are kept)
+  --wifi-panel     Use the abdullah.network Wi-Fi panel instead of nomanbinbasheer.macos-wifi,
+                   and enable the wifi-watchdog user service (drop alerts + auto-rejoin)
   -h, --help       Show this help message
 EOF
 }
@@ -61,6 +64,7 @@ for arg in "$@"; do
     --with-lock)    USE_LOCK=1 ;;
     --update-bundled) UPDATE_BUNDLED=1 ;;
     --light)        LIGHT=1 ;;
+    --wifi-panel)   WIFI_PANEL=1 ;;
     -h|--help)      usage; exit 0 ;;
     *)
       echo "Unknown option: $arg" >&2
@@ -193,13 +197,13 @@ fi
 
 # 6. Merge shell.json (preserves existing tray items, custom widgets, and idle settings)
 log "Updating $OMARCHY_CFG/shell.json"
-python3 - "$OMARCHY_CFG/shell.json" "$USE_AGENTS" "$USE_AIRPODS" "$USE_MISSION" "$USE_LOCK" <<'PYEOF'
+python3 - "$OMARCHY_CFG/shell.json" "$USE_AGENTS" "$USE_AIRPODS" "$USE_MISSION" "$USE_LOCK" "$WIFI_PANEL" <<'PYEOF'
 import json
 import os
 import sys
 
 shell_json_path = sys.argv[1]
-use_agents, use_airpods, use_mission, use_lock = (a == "1" for a in sys.argv[2:6])
+use_agents, use_airpods, use_mission, use_lock, want_wifi_panel = (a == "1" for a in sys.argv[2:7])
 
 default_candidates = [
     shell_json_path,
@@ -247,6 +251,7 @@ replaced_right_ids = {
     "omarchy.agents",
     "nomanbinbasheer.agents",
     "nomanbinbasheer.macos-wifi",
+    "abdullah.network",
     "nomanbinbasheer.macos-battery",
     "nomanbinbasheer.macos-airpods",
     "nomanbinbasheer.macos-spotlight",
@@ -255,6 +260,10 @@ replaced_right_ids = {
 }
 
 existing_right = layout.get("right", [])
+# The Wi-Fi widget: the abdullah.network panel when asked for, or when it is
+# already on the bar (so a plain re-run keeps it); macos-wifi otherwise.
+has_wifi_panel = any(isinstance(item, dict) and item.get("id") == "abdullah.network" for item in existing_right)
+wifi_id = "abdullah.network" if (want_wifi_panel or has_wifi_panel) else "nomanbinbasheer.macos-wifi"
 extra_right = [item for item in existing_right if isinstance(item, dict) and item.get("id") not in replaced_right_ids]
 
 agents_id = "nomanbinbasheer.agents" if use_agents else "omarchy.agents"
@@ -267,7 +276,7 @@ layout["right"] = [
     {"id": agents_id},
     {"id": "nomanbinbasheer.macos-battery"},
     *([{"id": "nomanbinbasheer.macos-airpods"}] if use_airpods else []),
-    {"id": "nomanbinbasheer.macos-wifi"},
+    {"id": wifi_id},
     {"id": "nomanbinbasheer.macos-spotlight"},
     {"id": "nomanbinbasheer.macos-control-center"},
     {"id": "nomanbinbasheer.macos-clock"},
@@ -336,6 +345,19 @@ with open(shell_json_path, "w", encoding="utf-8") as f:
     f.write("\n")
 PYEOF
 ok "Updated shell.json (kept your existing tray and custom widgets)"
+
+# 6b. Wi-Fi panel watchdog: notifies on drops and rejoins the best saved network
+if [[ "$WIFI_PANEL" -eq 1 ]] && command -v systemctl >/dev/null 2>&1; then
+  log "Enabling wifi-watchdog user service"
+  mkdir -p "$XDG_CONFIG_HOME/systemd/user"
+  cp -a "$REPO_DIR/systemd/wifi-watchdog.service" "$XDG_CONFIG_HOME/systemd/user/wifi-watchdog.service"
+  systemctl --user daemon-reload
+  if systemctl --user enable --now wifi-watchdog.service >/dev/null 2>&1; then
+    ok "wifi-watchdog running (disable: systemctl --user disable --now wifi-watchdog)"
+  else
+    warn "Could not enable wifi-watchdog.service; the panel works without it"
+  fi
+fi
 
 # 7. Update shell.toml (set macOS 28px bar height, preserving other settings)
 log "Updating $OMARCHY_CFG/shell.toml"
@@ -428,6 +450,7 @@ for target_path, snippet_path in pairs:
     with open(target_path, "w", encoding="utf-8") as f:
         f.write(content)
 PYEOF
+[[ "$LIGHT" -eq 1 ]] && rm -f "$BLUR_SNIPPET"
 ok "Updated hyprland.lua, looknfeel.lua, and bindings.lua"
 
 # 9. Finder, Chrome's buttons and AirPods. None of these stops the rest if it fails.
