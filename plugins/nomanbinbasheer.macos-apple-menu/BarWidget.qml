@@ -154,6 +154,7 @@ BarWidget {
     Connections {
       target: root
       function onPopupOpenChanged() {
+        if (root.popupOpen) popup.updateAnchor()
         if (!root.bar) return
         if (root.popupOpen) {
           root.highlightedIndex = -1
@@ -173,7 +174,12 @@ BarWidget {
     }
 
     readonly property real barThick: root.bar ? root.bar.barSize : 28
-    readonly property point anchorPos: (anchorWin && anchorWin.contentItem) ? root.mapToItem(anchorWin.contentItem, 0, 0) : Qt.point(8, 0)
+    property point anchorPos: Qt.point(8, 0)
+    function updateAnchor() {
+      if (anchorWin && anchorWin.contentItem) {
+        anchorPos = root.mapToItem(anchorWin.contentItem, 0, 0)
+      }
+    }
 
     LiquidGlassTile {
       id: card

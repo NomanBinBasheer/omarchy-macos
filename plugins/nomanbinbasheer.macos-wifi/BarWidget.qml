@@ -321,6 +321,7 @@ BarWidget {
     Connections {
       target: root
       function onPopupOpenChanged() {
+        if (root.popupOpen) popup.updateAnchor()
         if (!root.bar) return
         if (root.popupOpen) {
           root.bar.requestPopout(root)
@@ -339,7 +340,12 @@ BarWidget {
     }
 
     readonly property real barThick: root.bar ? root.bar.barSize : 28
-    readonly property point anchorPos: (anchorWin && anchorWin.contentItem) ? root.mapToItem(anchorWin.contentItem, 0, 0) : Qt.point(popup.width - Style.space(320), 0)
+    property point anchorPos: Qt.point(popup.width - Style.space(320), 0)
+    function updateAnchor() {
+      if (anchorWin && anchorWin.contentItem) {
+        anchorPos = root.mapToItem(anchorWin.contentItem, 0, 0)
+      }
+    }
 
     Rectangle {
       id: card
