@@ -2,7 +2,7 @@
 
 A complete **macOS 26 Tahoe (Liquid Glass)** desktop suite for **Omarchy 4.6+** (Quickshell + Hyprland), built entirely with isolated user plugins under `~/.config/omarchy/` — never modifying `/usr/share/omarchy/`, and fully reversible with `./uninstall.sh`.
 
-![omarchy-macos Hero Desktop — Liquid Glass Menu Bar, Tahoe Finder, frosted titlebars, and Floating Dock](docs/screenshots/hero-desktop.webp)
+![omarchy-macos Hero Desktop — Clear Liquid Glass Menu Bar, Tahoe Finder, frosted traffic-light titlebars, and Floating Dock](docs/screenshots/hero-desktop.webp)
 
 > **Want a zero-code, 1-click theme first?** Pair this suite with the companion **[Tahoe](https://github.com/NomanBinBasheer/omarchy-tahoe-theme)** Omarchy 4.7 Supertheme (pure-data dark & light palettes, alpine/glass wallpapers, left traffic-light titlebars, custom cursors, and a GLSL Liquid Glass screensaver).
 
@@ -12,9 +12,12 @@ A complete **macOS 26 Tahoe (Liquid Glass)** desktop suite for **Omarchy 4.6+** 
 
 | | |
 | :---: | :---: |
-| ![Interactive Tahoe Control Center](docs/screenshots/control-center.webp)<br>**Tahoe Liquid Glass Control Center** — Wi-Fi, Bluetooth, Sound, Display, Night Shift, Focus & Now Playing | ![macOS 27 GLSL Liquid Glass OSD & About modal](docs/screenshots/osd-and-about.webp)<br>**macOS 27 GLSL Volume HUD & About Omarchy** — Refractive shader capsule & native specs modal |
+| ![Liquid Glass Activity Monitor — CPU](docs/screenshots/activity-monitor-cpu.webp)<br>**Liquid Glass Activity Monitor (CPU)** — Live clock, temp, load, power profile, top consumers & 16-core meter grid | ![Liquid Glass Activity Monitor — Memory](docs/screenshots/activity-monitor-ram.webp)<br>**Liquid Glass Activity Monitor (Memory)** — Used, available, file cache, swap, stalls & top memory consumers |
+| ![Interactive Tahoe Control Center](docs/screenshots/control-center.webp)<br>**Tahoe Liquid Glass Control Center** — Wi-Fi, Bluetooth, Night Shift, Focus, Display, Sound & Now Playing | ![macOS 27 AirPods Pro Menu](docs/screenshots/airpods-pro.webp)<br>**AirPods Pro Integration** — Live bud/case battery, Listening Modes (ANC / Transparency / Adaptive / Off) & Conversation Awareness |
+| ![Control Center Sound Drill-Down](docs/screenshots/control-center-sound.webp)<br>**Sound Output & Input Switcher** — In-place Control Center drill-down & smart menu bar audio picker | ![macOS 27 GLSL Liquid Glass OSD & About modal](docs/screenshots/osd-and-about.webp)<br>**macOS 27 GLSL Volume HUD & About Omarchy** — Refractive shader capsule & native specs modal |
 | ![Mission Control with Spaces bar and live window spread](docs/screenshots/mission-control.webp)<br>**Mission Control & Spaces** — Finger-tracking 3-finger swipes, live Spaces strip & drag-to-move | ![macOS 26 Tahoe Applications Launcher](docs/screenshots/apps-launcher.webp)<br>**Applications Launcher** — Spotlight search, category pills & MacTahoe squircle grid |
-| ![World Clock 3D Spinning Globe](docs/screenshots/world-clock-globe.webp)<br>**World Clock 3D Globe** — Interactive spinning globe & multi-timezone daylight scrubber | ![macOS 26 Tahoe Lock Screen](docs/screenshots/lock-screen.webp)<br>**Tahoe Lock Screen (`--with-lock`)** — Clean glass typography, avatar & Touch ID / password unlock |
+| ![Atmospheric Liquid Glass Weather](docs/screenshots/weather.webp)<br>**Atmospheric Liquid Glass Weather** — Live conditions, stat pills & 3-day temperature range forecast | ![World Clock 3D Spinning Globe](docs/screenshots/world-clock-globe.webp)<br>**World Clock 3D Globe** — Interactive spinning globe & multi-timezone daylight scrubber |
+| ![Liquid Glass Notification Banners](docs/screenshots/notifications.webp)<br>**Liquid Glass Notifications** — Translucent stacked banners with Fresnel catchlight rims | ![macOS 26 Tahoe Lock Screen](docs/screenshots/lock-screen.webp)<br>**Tahoe Lock Screen (`--with-lock`)** — Clean glass typography, avatar & Touch ID / password unlock |
 
 ---
 

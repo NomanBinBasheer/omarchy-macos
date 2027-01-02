@@ -1,139 +1,215 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Hyprland
+import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "MenuModel.js" as MenuModel
 
 BarWidget {
   id: root
   moduleName: "nomanbinbasheer.macos-active-app"
 
   property string activeMenu: "" // "", "app", "file", "window"
+  property string displayedMenu: "file"
+  property int highlightedIndex: -1
+  property bool snapHide: false
+  property var snapshot: ({})
+  property bool snapshotReady: false
+  property string pendingCmd: ""
+
+  readonly property var menuOrder: ["app", "file", "window"]
 
   readonly property var toplevel: ToplevelManager.activeToplevel
   readonly property string rawAppId: toplevel ? String(toplevel.appId || "") : ""
   readonly property string rawTitle: toplevel ? String(toplevel.title || "") : ""
+  readonly property string appName: MenuModel.prettyAppName(rawAppId, rawTitle, strings.t("finder"))
 
-  function prettyAppName(appId, title) {
-    var id = String(appId || "").trim()
-    var low = id.toLowerCase()
-    if (!id) return strings.t("finder")
-
-    var known = {
-      "com.mitchellh.ghostty": "Ghostty",
-      "ghostty": "Ghostty",
-      "alacritty": "Alacritty",
-      "kitty": "Kitty",
-      "foot": "Foot",
-      "google-chrome": "Chrome",
-      "chromium": "Chromium",
-      "brave-browser": "Brave",
-      "firefox": "Firefox",
-      "zen": "Zen",
-      "org.gnome.nautilus": "Finder",
-      "folio": "Finder",
-      "tahoe-finder": "Finder",
-      "tahoe-finder-chooser": "Finder",
-      "folio-chooser": "Finder",
-      "code": "VS Code",
-      "code-url-handler": "VS Code",
-      "cursor": "Cursor",
-      "spotify": "Spotify",
-      "discord": "Discord",
-      "slack": "Slack",
-      "obsidian": "Obsidian",
-      "telegram-desktop": "Telegram",
-      "org.telegram.desktop": "Telegram",
-      "signal": "Signal",
-      "t3-code": "T3 Code",
-      "t3code": "T3 Code",
-      "com.t3tools.t3code": "T3 Code",
-      "omaview": "Preview",
-      "plain": "TextEdit",
-      "omawrite": "Notes",
-      "omacalc": "Calculator"
-    }
-    if (known[low]) return known[low]
-
-    if (low === "electron" && title) {
-      var parts = title.split(" - ")
-      var last = parts[parts.length - 1].trim()
-      if (last.length > 0 && last.length <= 24) return last
-    }
-
-    var segment = id
-    if (segment.indexOf(".") !== -1) {
-      var segs = segment.split(".")
-      segment = segs[segs.length - 1]
-    }
-    segment = segment.replace(/[-_]+/g, " ").trim()
-    if (!segment) return strings.t("finder")
-    return segment.replace(/\b\w/g, function(ch) { return ch.toUpperCase() })
-  }
-
-  readonly property string appName: prettyAppName(rawAppId, rawTitle)
-
+  readonly property string sfDir: "file://" + Quickshell.env("HOME") + "/.config/omarchy/assets/macos-sf/"
+  readonly property string snapBin: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/bin/macos-window-snap"
   readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
   readonly property color fg: bar ? bar.barForeground : Commons.Color.foreground
-  readonly property color popupBg: Commons.Color.popups.background
-  readonly property bool isDark: (popupBg.r * 0.299 + popupBg.g * 0.587 + popupBg.b * 0.114) < 0.5
-  readonly property color primaryText: isDark ? "#F5F7FC" : "#181A20"
-  readonly property color secondaryText: isDark ? Qt.rgba(0.92, 0.94, 0.98, 0.52) : Qt.rgba(0.10, 0.12, 0.16, 0.48)
-  readonly property color glassSurface: isDark ? Qt.rgba(0.11, 0.12, 0.16, 0.88) : Qt.rgba(0.96, 0.97, 0.99, 0.92)
-  readonly property color glassOuterBorder: isDark ? Qt.rgba(0, 0, 0, 0.48) : Qt.rgba(0, 0, 0, 0.14)
-  readonly property color glassInnerRim: isDark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.82)
-  readonly property color glassBorder: isDark ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(0, 0, 0, 0.10)
-  readonly property color pillHover: isDark ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(0, 0, 0, 0.10)
+  readonly property color barPillActive: Qt.rgba(1, 1, 1, 0.24)
+  readonly property color primaryText: "#FFFFFF"
+  readonly property color secondaryText: Qt.rgba(1, 1, 1, 0.56)
   readonly property color appleBlue: "#0A84FF"
+  readonly property color recordingRed: "#FF453A"
 
-  readonly property string snapBin: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/bin/macos-window-snap"
-
-  readonly property var currentItems: {
-    if (activeMenu === "app") {
-      return [
-        { kind: "item", label: strings.t("minimize"), shortcut: "❖M", cmd: "omarchy-hyprland-window-minimize" },
-        { kind: "item", label: strings.t("zoomWindow"), shortcut: "⌃⌥↑", cmd: root.snapBin + " zoom" },
-        { kind: "item", label: strings.t("fullscreen"), shortcut: "❖F", cmd: "hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = \"fullscreen\" })'" },
-        { kind: "sep" },
-        { kind: "item", label: strings.t("quitApp").arg(root.appName), shortcut: "❖W", cmd: "hyprctl dispatch 'hl.dsp.window.close()'" }
-      ]
-    }
-    if (activeMenu === "file") {
-      return [
-        { kind: "item", label: strings.t("newTerminal"), shortcut: "❖⏎", cmd: "omarchy-launch-terminal" },
-        { kind: "item", label: strings.t("newBrowser"), shortcut: "⇧❖B", cmd: "omarchy-launch-browser" },
-        { kind: "item", label: strings.t("openFiles"), shortcut: "⇧❖F", cmd: "command -v tahoe-finder >/dev/null && exec tahoe-finder || exec omarchy launch files" },
-        { kind: "sep" },
-        { kind: "item", label: strings.t("screenshot"), shortcut: "Print", cmd: "omarchy-capture-screenshot" },
-        { kind: "item", label: strings.t("clipboard"), shortcut: "⌃❖V", cmd: "omarchy-shell shell toggle omarchy.clipboard" }
-      ]
-    }
-    if (activeMenu === "window") {
-      return [
-        { kind: "item", label: strings.t("minimize"), shortcut: "❖M", cmd: "omarchy-hyprland-window-minimize" },
-        { kind: "item", label: strings.t("zoomWindow"), shortcut: "⌃⌥↑", cmd: root.snapBin + " zoom" },
-        { kind: "item", label: strings.t("centerWindow"), shortcut: "⌃⌥C", cmd: root.snapBin + " center" },
-        { kind: "sep" },
-        { kind: "item", label: strings.t("tileLeft"), shortcut: "⌃⌥←", cmd: root.snapBin + " left" },
-        { kind: "item", label: strings.t("tileRight"), shortcut: "⌃⌥→", cmd: root.snapBin + " right" },
-        { kind: "item", label: strings.t("tilePair"), shortcut: "⌃⌥P", cmd: root.snapBin + " pair" },
-        { kind: "sep" },
-        { kind: "item", label: strings.t("fullscreen"), shortcut: "❖F", cmd: "hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = \"fullscreen\" })'" },
-        { kind: "item", label: strings.t("toggleFloat"), shortcut: "❖T", cmd: "hyprctl dispatch 'hl.dsp.window.float({ action = \"toggle\" })'" },
-        { kind: "item", label: strings.t("cycleLayout"), shortcut: "", cmd: "omarchy-hyprland-workspace-layout-toggle" },
-        { kind: "sep" },
-        { kind: "item", label: strings.t("closeWindow"), shortcut: "❖W", cmd: "hyprctl dispatch 'hl.dsp.window.close()'" }
-      ]
-    }
-    return []
+  readonly property var menuContext: {
+    var snap = root.snapshot || {}
+    var out = {}
+    for (var k in snap) out[k] = snap[k]
+    out.snapshotReady = root.snapshotReady
+    out.hasFallbackActive = root.toplevel !== null
+    out.fallbackAppName = root.appName
+    return out
   }
 
-  readonly property Item currentAnchor: activeMenu === "file" ? fileBtn : (activeMenu === "window" ? windowBtn : appBtn)
+  readonly property var currentItems: {
+    var menu = root.activeMenu !== "" ? root.activeMenu : root.displayedMenu
+    if (!menu) return []
+    return MenuModel.buildItems(
+      menu,
+      root.menuContext,
+      function(key) { return strings.t(key) },
+      { snapBin: root.snapBin }
+    )
+  }
 
-  function close() { activeMenu = "" }
-  function toggleMenu(name) { activeMenu = (activeMenu === name) ? "" : name }
+  readonly property Item currentAnchor: {
+    var menu = root.activeMenu !== "" ? root.activeMenu : root.displayedMenu
+    if (menu === "file") return fileBtn
+    if (menu === "window") return windowBtn
+    return appBtn
+  }
+
+  function refreshSnapshot() {
+    if (snapshotProc.running) return
+    snapshotProc.running = true
+  }
+
+  function openMenu(name) {
+    if (!name) {
+      close()
+      return
+    }
+    snapHide = false
+    displayedMenu = name
+    highlightedIndex = -1
+    activeMenu = name
+    refreshSnapshot()
+    popup.updateAnchor()
+    Qt.callLater(popup.updateAnchor)
+  }
+
+  function toggleMenu(name) {
+    if (activeMenu === name) close()
+    else openMenu(name)
+  }
+
+  function switchMenuBy(delta) {
+    if (activeMenu === "") return
+    var idx = menuOrder.indexOf(activeMenu)
+    if (idx < 0) idx = 0
+    var next = menuOrder[(idx + delta + menuOrder.length) % menuOrder.length]
+    openMenu(next)
+  }
+
+  function close() {
+    activeMenu = ""
+    highlightedIndex = -1
+  }
+
+  function instantClose() {
+    snapHide = true
+    activeMenu = ""
+    highlightedIndex = -1
+  }
+
+  function stepHighlight(delta) {
+    var next = MenuModel.nextSelectableIndex(root.currentItems, root.highlightedIndex, delta)
+    if (next >= 0) {
+      root.highlightedIndex = next
+      var item = menuRep.itemAt(next)
+      if (item && menuFlick.contentHeight > menuFlick.height) {
+        if (item.y < menuFlick.contentY) {
+          menuFlick.contentY = item.y
+        } else if (item.y + item.height > menuFlick.contentY + menuFlick.height) {
+          menuFlick.contentY = Math.max(0, item.y + item.height - menuFlick.height)
+        }
+      }
+    }
+  }
+
+  function activateItem(item) {
+    if (!item || item.kind !== "item" || item.enabled === false) return
+    var cmd = String(item.cmd || "")
+    var mode = String(item.delayMode || "instant")
+    if (cmd === "") {
+      root.close()
+      return
+    }
+
+    if (mode === "capture") {
+      root.pendingCmd = cmd
+      root.instantClose()
+      pendingCmdTimer.interval = 160
+      pendingCmdTimer.restart()
+      return
+    }
+
+    if (mode === "overlay") {
+      root.pendingCmd = cmd
+      root.close()
+      pendingCmdTimer.interval = 40
+      pendingCmdTimer.restart()
+      return
+    }
+
+    root.close()
+    if (root.bar) root.bar.run(cmd)
+  }
+
+  Component.onCompleted: refreshSnapshot()
+
+  onRawAppIdChanged: {
+    if (activeMenu !== "") {
+      refreshSnapshot()
+      Qt.callLater(popup.updateAnchor)
+    }
+  }
+
+  Timer {
+    id: pendingCmdTimer
+    repeat: false
+    onTriggered: {
+      var cmd = root.pendingCmd
+      root.pendingCmd = ""
+      if (root.bar && cmd !== "") root.bar.run(cmd)
+    }
+  }
+
+  Timer {
+    id: eventRefreshTimer
+    interval: 120
+    repeat: false
+    onTriggered: if (root.activeMenu !== "") root.refreshSnapshot()
+  }
+
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      if (root.activeMenu === "") return
+      var name = event ? String(event.name || "") : ""
+      if (name === "openwindow" || name === "closewindow" || name === "movewindowv2"
+          || name === "activewindowv2" || name === "fullscreen" || name === "changefloatingmode"
+          || name === "pin" || name === "workspacev2") {
+        eventRefreshTimer.restart()
+      }
+    }
+  }
+
+  Process {
+    id: snapshotProc
+    command: ["python3", root.snapBin, "snapshot"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var raw = String(text || "").trim()
+        if (!raw) return
+        try {
+          var parsed = JSON.parse(raw)
+          if (parsed && typeof parsed === "object") {
+            root.snapshot = parsed
+            root.snapshotReady = true
+          }
+        } catch (e) {
+        }
+      }
+    }
+  }
 
   // Dedicated popout coordinator handle so Omarchy's one-popup-at-a-time
   // handoff still works without triggering the bar's accent underline indicator.
@@ -160,21 +236,33 @@ BarWidget {
       width: Math.min(Style.space(180), Math.ceil(appText.implicitWidth) + Style.space(16))
       height: Math.max(Style.space(20), parent.height - Style.space(6))
       radius: Style.space(6)
-      color: (root.activeMenu === "app") ? root.pillHover : "transparent"
+      color: (root.activeMenu === "app") ? root.barPillActive : "transparent"
       Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+      onWidthChanged: if (root.activeMenu !== "") Qt.callLater(popup.updateAnchor)
 
       Text {
         id: appText
-        anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.right: parent.right
-        anchors.leftMargin: Style.space(8); anchors.rightMargin: Style.space(8)
-        textFormat: Text.PlainText; text: root.appName; elide: Text.ElideRight
-        color: root.fg; font.family: root.uiFont; font.pixelSize: Style.space(13); font.weight: Font.Bold
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: Style.space(8)
+        anchors.rightMargin: Style.space(8)
+        textFormat: Text.PlainText
+        text: root.appName
+        elide: Text.ElideRight
+        color: root.fg
+        font.family: root.uiFont
+        font.pixelSize: Style.space(13)
+        font.weight: Font.Bold
         renderType: Text.NativeRendering
       }
 
       MouseArea {
-        id: appMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-        onEntered: if (root.activeMenu !== "" && root.activeMenu !== "app") root.activeMenu = "app"
+        id: appMa
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onEntered: if (root.activeMenu !== "" && root.activeMenu !== "app") root.openMenu("app")
         onClicked: root.toggleMenu("app")
       }
     }
@@ -185,19 +273,28 @@ BarWidget {
       width: Math.ceil(fileText.implicitWidth) + Style.space(16)
       height: Math.max(Style.space(20), parent.height - Style.space(6))
       radius: Style.space(6)
-      color: (root.activeMenu === "file") ? root.pillHover : "transparent"
+      color: (root.activeMenu === "file") ? root.barPillActive : "transparent"
       Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
       Text {
         id: fileText
-        anchors.centerIn: parent; textFormat: Text.PlainText; text: strings.t("file")
-        color: root.fg; opacity: root.activeMenu === "file" ? 1.0 : 0.90; font.family: root.uiFont; font.pixelSize: Style.space(13); font.weight: Font.Normal
+        anchors.centerIn: parent
+        textFormat: Text.PlainText
+        text: strings.t("file")
+        color: root.fg
+        opacity: root.activeMenu === "file" ? 1.0 : 0.90
+        font.family: root.uiFont
+        font.pixelSize: Style.space(13)
+        font.weight: Font.Normal
         renderType: Text.NativeRendering
       }
 
       MouseArea {
-        id: fileMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-        onEntered: if (root.activeMenu !== "" && root.activeMenu !== "file") root.activeMenu = "file"
+        id: fileMa
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onEntered: if (root.activeMenu !== "" && root.activeMenu !== "file") root.openMenu("file")
         onClicked: root.toggleMenu("file")
       }
     }
@@ -208,19 +305,28 @@ BarWidget {
       width: Math.ceil(windowText.implicitWidth) + Style.space(16)
       height: Math.max(Style.space(20), parent.height - Style.space(6))
       radius: Style.space(6)
-      color: (root.activeMenu === "window") ? root.pillHover : "transparent"
+      color: (root.activeMenu === "window") ? root.barPillActive : "transparent"
       Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
       Text {
         id: windowText
-        anchors.centerIn: parent; textFormat: Text.PlainText; text: strings.t("window")
-        color: root.fg; opacity: root.activeMenu === "window" ? 1.0 : 0.90; font.family: root.uiFont; font.pixelSize: Style.space(13); font.weight: Font.Normal
+        anchors.centerIn: parent
+        textFormat: Text.PlainText
+        text: strings.t("window")
+        color: root.fg
+        opacity: root.activeMenu === "window" ? 1.0 : 0.90
+        font.family: root.uiFont
+        font.pixelSize: Style.space(13)
+        font.weight: Font.Normal
         renderType: Text.NativeRendering
       }
 
       MouseArea {
-        id: windowMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-        onEntered: if (root.activeMenu !== "" && root.activeMenu !== "window") root.activeMenu = "window"
+        id: windowMa
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onEntered: if (root.activeMenu !== "" && root.activeMenu !== "window") root.openMenu("window")
         onClicked: root.toggleMenu("window")
       }
     }
@@ -231,7 +337,7 @@ BarWidget {
     readonly property var anchorWin: root.QsWindow.window
     screen: anchorWin ? anchorWin.screen : null
 
-    visible: root.activeMenu !== "" || card.opacity > 0
+    visible: !root.snapHide && (root.activeMenu !== "" || card.opacity > 0.005)
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.namespace: "omarchy-macos-popup"
@@ -248,6 +354,7 @@ BarWidget {
     Connections {
       target: root
       function onActiveMenuChanged() {
+        if (root.activeMenu !== "") popup.updateAnchor()
         if (!root.bar) return
         if (root.activeMenu !== "") {
           root.bar.requestPopout(popoutOwner)
@@ -258,87 +365,257 @@ BarWidget {
       }
     }
 
-    MouseArea { id: dismissBackdrop; anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onClicked: root.close() }
-
-    readonly property real barThick: root.bar ? root.bar.barSize : 28
-    readonly property point anchorPos: {
-      var t = root.currentAnchor
-      if (!t || !anchorWin || !anchorWin.contentItem) return Qt.point(44, 0)
-      return t.mapToItem(anchorWin.contentItem, 0, 0)
+    MouseArea {
+      id: dismissBackdrop
+      anchors.fill: parent
+      acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+      onClicked: root.close()
     }
 
-    Rectangle {
+    readonly property real barThick: root.bar ? root.bar.barSize : 28
+    readonly property real maxListHeight: Math.max(Style.space(180), popup.height - barThick - Style.space(32))
+    property point anchorPos: Qt.point(44, 0)
+
+    function updateAnchor() {
+      var t = root.currentAnchor
+      if (t && anchorWin && anchorWin.contentItem) {
+        anchorPos = t.mapToItem(anchorWin.contentItem, 0, 0)
+      }
+    }
+
+    LiquidGlassTile {
       id: card
-      width: Style.space(232)
-      height: Math.ceil(menuCol.implicitHeight) + Style.space(12)
+      readonly property string shownMenu: root.activeMenu !== "" ? root.activeMenu : root.displayedMenu
+      width: shownMenu === "window" ? Style.space(276) : Style.space(262)
+      height: Math.min(Math.ceil(menuCol.implicitHeight), popup.maxListHeight) + Style.space(14)
       x: Math.max(Style.space(8), Math.min(popup.width - width - Style.space(8), Math.round(popup.anchorPos.x)))
       y: popup.barThick + Style.space(6)
-      radius: Style.space(14)
-      color: root.glassSurface
-      border.width: 1; border.color: root.glassOuterBorder
+      radius: Style.space(16)
+      fillTint: Qt.rgba(0.095, 0.135, 0.20, 0.74)
 
-      Behavior on x { NumberAnimation { duration: Style.duration(110); easing.type: Easing.OutCubic } }
+      Behavior on x {
+        enabled: root.activeMenu !== "" && card.opacity > 0.5
+        NumberAnimation { duration: Style.duration(110); easing.type: Easing.OutCubic }
+      }
 
       property real shown: root.activeMenu !== "" ? 1 : 0
       Behavior on shown {
         id: showAnim
-        NumberAnimation { duration: Style.duration(showAnim.targetValue > 0 ? 150 : 100); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+        enabled: !root.snapHide
+        NumberAnimation {
+          duration: Style.duration(showAnim.targetValue > 0 ? 160 : 105)
+          easing.type: Easing.Bezier
+          easing.bezierCurve: Style.easeOut
+        }
       }
-      opacity: shown
+      opacity: root.snapHide ? 0 : shown
       scale: 0.96 + 0.04 * shown
       transformOrigin: Item.TopLeft
 
-      Rectangle {
-        anchors.fill: parent; anchors.margins: 1; radius: Math.max(4, parent.radius - 1)
-        border.width: 1; border.color: root.glassInnerRim
-        gradient: Gradient {
-          GradientStop { position: 0.0; color: root.isDark ? Qt.rgba(1, 1, 1, 0.11) : Qt.rgba(1, 1, 1, 0.44) }
-          GradientStop { position: 0.25; color: Qt.rgba(1, 1, 1, 0.02) }
-          GradientStop { position: 1.0; color: root.isDark ? Qt.rgba(1, 1, 1, 0.03) : Qt.rgba(1, 1, 1, 0.12) }
-        }
+      MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton }
+
+      Item {
+        id: keyTrap
+        anchors.fill: parent
+        focus: true
+        Keys.onEscapePressed: root.close()
+        Keys.onDownPressed: root.stepHighlight(1)
+        Keys.onUpPressed: root.stepHighlight(-1)
+        Keys.onLeftPressed: root.switchMenuBy(-1)
+        Keys.onRightPressed: root.switchMenuBy(1)
+        Keys.onReturnPressed: if (root.highlightedIndex >= 0) root.activateItem(root.currentItems[root.highlightedIndex])
+        Keys.onEnterPressed: if (root.highlightedIndex >= 0) root.activateItem(root.currentItems[root.highlightedIndex])
+        Keys.onSpacePressed: if (root.highlightedIndex >= 0) root.activateItem(root.currentItems[root.highlightedIndex])
       }
 
-      MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton }
-      Item { id: keyTrap; anchors.fill: parent; focus: true; Keys.onEscapePressed: root.close() }
+      Flickable {
+        id: menuFlick
+        anchors.fill: parent
+        anchors.margins: Style.space(7)
+        contentWidth: width
+        contentHeight: menuCol.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height
 
-      Column {
-        id: menuCol
-        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: Style.space(6)
-        spacing: Style.space(1)
+        Column {
+          id: menuCol
+          width: menuFlick.width
+          spacing: Style.space(1)
 
-        Repeater {
-          model: root.currentItems
+          Repeater {
+            id: menuRep
+            model: root.currentItems
 
-          Item {
-            required property var modelData
-            width: parent.width
-            height: modelData.kind === "sep" ? Style.space(9) : Style.space(27)
+            Item {
+              id: rowItem
+              required property var modelData
+              required property int index
+              readonly property string kind: modelData ? String(modelData.kind || "item") : "item"
+              readonly property bool rowEnabled: !modelData || modelData.enabled !== false
+              readonly property bool isHot: kind === "item" && rowEnabled && (itemMa.containsMouse || root.highlightedIndex === rowItem.index)
 
-            Rectangle {
-              visible: modelData.kind === "sep"
-              anchors.verticalCenter: parent.verticalCenter
-              anchors.left: parent.left; anchors.right: parent.right
-              anchors.leftMargin: Style.space(8); anchors.rightMargin: Style.space(8)
-              height: 1; color: root.glassBorder; opacity: 0.75
-            }
+              width: menuCol.width
+              height: kind === "sep"
+                ? Style.space(11)
+                : (kind === "header" ? Style.space(20) : Style.space(28))
 
-            Rectangle {
-              visible: modelData.kind === "item"
-              anchors.fill: parent; radius: Style.space(7)
-              color: itemMa.containsMouse ? root.appleBlue : "transparent"
-
-              RowLayout {
-                anchors.fill: parent; anchors.leftMargin: Style.space(10); anchors.rightMargin: Style.space(10); spacing: Style.space(8)
-                Text { textFormat: Text.PlainText; text: modelData.label || ""; color: itemMa.containsMouse ? "#FFFFFF" : root.primaryText; font.family: root.uiFont; font.pixelSize: Style.space(12.5); Layout.fillWidth: true }
-                Text { visible: (modelData.shortcut || "") !== ""; textFormat: Text.PlainText; text: modelData.shortcut || ""; color: itemMa.containsMouse ? Qt.rgba(1, 1, 1, 0.88) : root.secondaryText; font.family: root.uiFont; font.pixelSize: Style.space(11) }
+              // Inset hairline divider
+              Rectangle {
+                visible: rowItem.kind === "sep"
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: Style.space(10)
+                anchors.rightMargin: Style.space(10)
+                height: 1
+                color: Qt.rgba(1, 1, 1, 0.13)
               }
 
-              MouseArea {
-                id: itemMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                  var cmd = modelData ? String(modelData.cmd || "") : ""
-                  root.close()
-                  if (root.bar && cmd !== "") root.bar.run(cmd)
+              // Subtle macOS section header
+              Text {
+                visible: rowItem.kind === "header"
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: Style.space(10)
+                anchors.rightMargin: Style.space(10)
+                textFormat: Text.PlainText
+                text: rowItem.modelData ? String(rowItem.modelData.label || "") : ""
+                color: Qt.rgba(1, 1, 1, 0.44)
+                font.family: root.uiFont
+                font.pixelSize: Style.space(11)
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+                renderType: Text.NativeRendering
+              }
+
+              // Interactive menu row
+              Rectangle {
+                visible: rowItem.kind === "item"
+                anchors.fill: parent
+                radius: Style.space(8)
+                color: rowItem.isHot
+                  ? ((rowItem.modelData && rowItem.modelData.destructive) ? "#D93829" : root.appleBlue)
+                  : "transparent"
+
+                RowLayout {
+                  anchors.fill: parent
+                  anchors.leftMargin: Style.space(10)
+                  anchors.rightMargin: Style.space(10)
+                  spacing: Style.space(8)
+
+                  // Leading icon / checkmark / window state indicator
+                  Item {
+                    Layout.preferredWidth: Style.space(16)
+                    Layout.preferredHeight: Style.space(16)
+
+                    // Open-window minimized diamond
+                    Text {
+                      visible: !!(rowItem.modelData && rowItem.modelData.isWindowRow && rowItem.modelData.windowMinimized)
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "◆"
+                      color: "#FFFFFF"
+                      opacity: rowItem.isHot ? 0.95 : 0.56
+                      font.family: root.uiFont
+                      font.pixelSize: Style.space(9)
+                      renderType: Text.NativeRendering
+                    }
+
+                    // Checkmark (active window or checked toggle) or SF Symbol
+                    Image {
+                      id: iconImg
+                      readonly property bool showCheck: !!(rowItem.modelData && (rowItem.modelData.checked || (rowItem.modelData.isWindowRow && rowItem.modelData.windowFocused)))
+                      readonly property string iconName: showCheck
+                        ? "checkmark"
+                        : ((rowItem.modelData && !rowItem.modelData.isWindowRow && rowItem.modelData.icon) ? String(rowItem.modelData.icon) : "")
+                      visible: iconName !== ""
+                      anchors.centerIn: parent
+                      width: showCheck ? Style.space(12) : Style.space(14)
+                      height: showCheck ? Style.space(12) : Style.space(14)
+                      source: iconName !== "" ? (root.sfDir + iconName + ".svg") : ""
+                      sourceSize: Qt.size(36, 36)
+                      smooth: true
+                      mipmap: true
+                      opacity: !rowItem.rowEnabled ? 0.30 : (rowItem.isHot ? 1.0 : (showCheck ? 0.96 : 0.86))
+                      transform: Scale {
+                        origin.x: iconImg.width / 2
+                        origin.y: iconImg.height / 2
+                        xScale: (rowItem.modelData && rowItem.modelData.iconFlipX) ? -1 : 1
+                        yScale: (rowItem.modelData && rowItem.modelData.iconFlipY) ? -1 : 1
+                      }
+                    }
+                  }
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: rowItem.modelData ? String(rowItem.modelData.label || "") : ""
+                    color: root.primaryText
+                    opacity: !rowItem.rowEnabled ? 0.34 : (rowItem.isHot ? 1.0 : 0.94)
+                    font.family: root.uiFont
+                    font.pixelSize: Style.space(13)
+                    font.weight: (rowItem.modelData && rowItem.modelData.windowFocused) ? Font.Medium : Font.Normal
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    renderType: Text.NativeRendering
+                  }
+
+                  // Live recording indicator dot
+                  Rectangle {
+                    visible: !!(rowItem.modelData && rowItem.modelData.recordingDot)
+                    Layout.preferredWidth: Style.space(7)
+                    Layout.preferredHeight: Style.space(7)
+                    radius: Style.space(3.5)
+                    color: rowItem.isHot ? "#FFFFFF" : root.recordingRed
+                  }
+
+                  // Compact count badge (e.g. minimized count or app window count)
+                  Rectangle {
+                    readonly property string badgeText: rowItem.modelData ? String(rowItem.modelData.badge || "") : ""
+                    visible: badgeText !== ""
+                    Layout.preferredWidth: Math.max(Style.space(18), Math.ceil(badgeLabel.implicitWidth) + Style.space(8))
+                    Layout.preferredHeight: Style.space(16)
+                    radius: Style.space(8)
+                    color: rowItem.isHot ? Qt.rgba(1, 1, 1, 0.24) : Qt.rgba(1, 1, 1, 0.13)
+
+                    Text {
+                      id: badgeLabel
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: parent.badgeText
+                      color: "#FFFFFF"
+                      opacity: rowItem.rowEnabled ? 0.92 : 0.40
+                      font.family: root.uiFont
+                      font.pixelSize: Style.space(10.5)
+                      font.weight: Font.DemiBold
+                      renderType: Text.NativeRendering
+                    }
+                  }
+
+                  Text {
+                    readonly property string scText: rowItem.modelData ? String(rowItem.modelData.shortcut || "") : ""
+                    visible: scText !== ""
+                    textFormat: Text.PlainText
+                    text: scText
+                    color: rowItem.isHot ? Qt.rgba(1, 1, 1, 0.90) : root.secondaryText
+                    opacity: rowItem.rowEnabled ? 1.0 : 0.36
+                    font.family: root.uiFont
+                    font.pixelSize: Style.space(11.5)
+                    font.weight: Font.Normal
+                    renderType: Text.NativeRendering
+                  }
+                }
+
+                MouseArea {
+                  id: itemMa
+                  anchors.fill: parent
+                  enabled: rowItem.rowEnabled
+                  hoverEnabled: true
+                  cursorShape: rowItem.rowEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                  onEntered: if (rowItem.rowEnabled) root.highlightedIndex = rowItem.index
+                  onExited: if (root.highlightedIndex === rowItem.index) root.highlightedIndex = -1
+                  onClicked: root.activateItem(rowItem.modelData)
                 }
               }
             }

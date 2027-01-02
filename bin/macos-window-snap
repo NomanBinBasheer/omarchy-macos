@@ -1,26 +1,43 @@
 #!/usr/bin/env python3
 """
-macOS Sequoia/Tahoe-style window snapping, zoom/fill, and side-by-side tiling
-for Omarchy + Hyprland.
+macOS Sequoia/Tahoe-style window snapping, zoom/fill, side-by-side tiling,
+and menu bar window/app actions for Omarchy + Hyprland.
 
 Actions:
-  zoom [addr]     Toggle macOS Fill (fills usable screen with 8px margins,
-                  keeping rounded corners & traffic-light titlebar) vs restore.
-  left [addr]     Snap to left half (repeat cycles 50% -> 60% -> 40%).
-  right [addr]    Snap to right half (repeat cycles 50% -> 60% -> 40%).
-  top [addr]      Snap to top half.
-  bottom [addr]   Snap to bottom half.
-  center [addr]   Comfortable centered macOS window (~86% of usable area).
-  pair            Tile the 2 most recent windows on the current workspace
-                  side-by-side (50/50) with 8px macOS margins.
-  restore [addr]  Restore pre-snap floating frame (or center).
+  zoom [addr]            Toggle macOS Fill vs restore.
+  left [addr]            Snap to left half (cycles 50% -> 60% -> 40%).
+  right [addr]           Snap to right half (cycles 50% -> 60% -> 40%).
+  top [addr]             Snap to top half.
+  bottom [addr]          Snap to bottom half.
+  center [addr]          Comfortable centered macOS window (~84% of usable area).
+  pair                   Tile the 2 most recent windows side-by-side (50/50).
+  restore [addr]         Restore pre-snap floating frame (or center).
+  minimize [addr]        macOS scale-to-dock minimize.
+  unminimize [addr]      macOS scale-from-dock restore.
+  pin [addr]             Toggle Keep on Top (pin) without resizing.
+  fullscreen [addr]      Toggle fullscreen on target window.
+  float [addr]           Toggle floating/tiling on target window.
+  close [addr]           Gracefully close target window.
+  quit-app [addr]        Gracefully close all windows of target app.
+  force-quit [addr]      Force-kill target window.
+  hide-app [addr]        Minimize all windows of target app on current workspace.
+  hide-others [addr]     Minimize all other visible windows on current workspace.
+  show-all               Restore minimized windows onto current workspace.
+  bring-all-front [addr] Raise (and restore) all windows of target app.
+  focus <addr>           Focus (or unminimize) a window by address.
+  move-space <next|prev> [addr]  Move window to next/previous Space on its monitor.
+  snapshot               Print JSON desktop/window snapshot for the menu bar.
 """
 
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import time
+
+ADDR_RE = re.compile(r"^0x[0-9a-f]+$")
 
 MARGIN = 0
 GAP = 2
@@ -335,7 +352,486 @@ def normalize_addr(addr):
         addr = addr[len("address:") :]
     if not addr.startswith("0x"):
         addr = "0x" + addr
-    return addr.lower()
+    addr = addr.lower()
+    return addr if ADDR_RE.match(addr) else ""
+
+
+def is_minimized(client):
+    ws = client.get("workspace") or {}
+    return ws.get("name") == "special:minimized"
+
+
+def is_normal_visible(client, ws_id=None):
+    if not client.get("mapped") or client.get("hidden") or is_minimized(client):
+        return False
+    ws = client.get("workspace") or {}
+    cid = ws.get("id")
+    if not isinstance(cid, int) or cid < 1:
+        return False
+    if ws_id is not None and cid != ws_id:
+        return False
+    return True
+
+
+def app_identity(client):
+    """Identify an application across its windows without conflating unrelated Electron apps."""
+    cls = (client.get("class") or "").strip().lower()
+    if cls and cls != "electron":
+        return ("class", cls)
+    pid = int(client.get("pid") or 0)
+    if pid > 0:
+        return ("pid", pid)
+    return ("addr", normalize_addr(client.get("address") or ""))
+
+
+def dock_is_off():
+    try:
+        vis = subprocess.check_output(["omarchy-dock", "visibility"], text=True, timeout=0.4).strip()
+        return vis == "off"
+    except Exception:
+        cfg_home = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+        cfg = load_json_file(os.path.join(cfg_home, "omarchy", "shell.json"))
+        dock = cfg.get("dock") if isinstance(cfg.get("dock"), dict) else {}
+        return dock.get("visibility") == "off"
+
+
+def minimize_client_fast(client, area, ws_id):
+    """Park a window onto special:minimized without waiting for per-window glide animation."""
+    addr = normalize_addr(client.get("address"))
+    if not addr:
+        return
+    sel = f"address:{addr}"
+    at = client.get("at") or [area["x"] + 80, area["y"] + 80]
+    sz = client.get("size") or [800, 560]
+    orig_x, orig_y = int(at[0]), int(at[1])
+    orig_w, orig_h = max(200, int(sz[0])), max(150, int(sz[1]))
+    was_floating = bool(client.get("floating", False))
+    dock_x, dock_y = resolve_dock_anchor(client, area)
+
+    min_state = load_json_file(MINIMIZE_STATE_FILE)
+    min_state[addr] = {
+        "x": orig_x,
+        "y": orig_y,
+        "w": orig_w,
+        "h": orig_h,
+        "ws_id": ws_id,
+        "floating": was_floating,
+        "dock_x": dock_x,
+        "dock_y": dock_y,
+    }
+    save_json_file(MINIMIZE_STATE_FILE, min_state)
+
+    cmds = []
+    for t in client.get("tags") or []:
+        t_clean = t.rstrip("*")
+        if t_clean.startswith("omarchy-minimized-from-") and t_clean != f"omarchy-minimized-from-{ws_id}":
+            cmds.append(f'hl.dispatch(hl.dsp.window.tag({{ tag = "-{t_clean}", window = "{sel}" }}))')
+    cmds.append(f'hl.dispatch(hl.dsp.window.tag({{ tag = "+omarchy-minimized-from-{ws_id}", window = "{sel}" }}))')
+    cmds.append(f'hl.dispatch(hl.dsp.window.move({{ workspace = "special:minimized", follow = false, window = "{sel}" }}))')
+    hyprctl_eval("\n".join(cmds))
+
+
+def unminimize_client_fast(client, area, ws_id):
+    """Restore a minimized window onto ws_id cleanly without blocking for a full glide."""
+    addr = normalize_addr(client.get("address"))
+    if not addr:
+        return
+    sel = f"address:{addr}"
+    min_state = load_json_file(MINIMIZE_STATE_FILE)
+    saved = min_state.pop(addr, None)
+    if saved is not None:
+        save_json_file(MINIMIZE_STATE_FILE, min_state)
+
+    cmds = [f'hl.dispatch(hl.dsp.window.move({{ workspace = "{ws_id}", window = "{sel}" }}))']
+    was_floating = bool(saved.get("floating", client.get("floating", False))) if saved else bool(client.get("floating", False))
+    if was_floating and saved and "x" in saved and "w" in saved:
+        w = max(240, int(saved["w"]))
+        h = max(180, int(saved["h"]))
+        x = int(saved["x"])
+        y = int(saved["y"])
+        cmds.append(f'hl.dispatch(hl.dsp.window.resize({{ x = {w}, y = {h}, relative = false, window = "{sel}" }}))')
+        cmds.append(f'hl.dispatch(hl.dsp.window.move({{ x = {x}, y = {y}, relative = false, window = "{sel}" }}))')
+    if was_floating:
+        cmds.append(f'hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = "{sel}" }}))')
+    hyprctl_eval("\n".join(cmds))
+
+
+def do_pin(client):
+    """Toggle Keep on Top (pin) while preserving floating geometry."""
+    addr = normalize_addr(client.get("address"))
+    if not addr:
+        return
+    sel = f"address:{addr}"
+    if bool(client.get("pinned", False)):
+        hyprctl_eval(f'hl.dispatch(hl.dsp.window.pin({{ window = "{sel}" }}))')
+        return
+
+    prep = []
+    if int(client.get("fullscreen", 0)) != 0:
+        prep.append(f'hl.dispatch(hl.dsp.window.fullscreen({{ mode = "fullscreen", action = "unset", window = "{sel}" }}))')
+        prep.append(f'hl.dispatch(hl.dsp.window.fullscreen({{ mode = "maximized", action = "unset", window = "{sel}" }}))')
+    if not client.get("floating", False):
+        prep.append(f'hl.dispatch(hl.dsp.window.float({{ action = "on", window = "{sel}" }}))')
+    if prep:
+        hyprctl_eval("\n".join(prep))
+        time.sleep(0.05)
+
+    hyprctl_eval("\n".join([
+        f'hl.dispatch(hl.dsp.window.pin({{ window = "{sel}" }}))',
+        f'hl.dispatch(hl.dsp.focus({{ window = "{sel}" }}))',
+        f'hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = "{sel}" }}))',
+    ]))
+
+
+def do_fullscreen(client):
+    addr = normalize_addr(client.get("address"))
+    if not addr:
+        return
+    sel = f"address:{addr}"
+    hyprctl_eval(f'hl.dispatch(hl.dsp.window.fullscreen({{ mode = "fullscreen", window = "{sel}" }}))')
+
+
+def do_float(client):
+    addr = normalize_addr(client.get("address"))
+    if not addr:
+        return
+    sel = f"address:{addr}"
+    hyprctl_eval(f'hl.dispatch(hl.dsp.window.float({{ action = "toggle", window = "{sel}" }}))')
+
+
+def do_close(client):
+    addr = normalize_addr(client.get("address"))
+    if not addr:
+        return
+    sel = f"address:{addr}"
+    hyprctl_eval(f'hl.dispatch(hl.dsp.window.close({{ window = "{sel}" }}))')
+
+
+def do_quit_app(clients, client):
+    """Gracefully close all windows belonging to the target window's application."""
+    ident = app_identity(client)
+    targets = [
+        c for c in clients
+        if c.get("mapped") and not c.get("hidden") and app_identity(c) == ident
+    ]
+    if not targets:
+        targets = [client]
+    cmds = []
+    for c in targets:
+        addr = normalize_addr(c.get("address"))
+        if addr:
+            cmds.append(f'hl.dispatch(hl.dsp.window.close({{ window = "address:{addr}" }}))')
+    if cmds:
+        hyprctl_eval("\n".join(cmds))
+
+
+def do_force_quit(client):
+    addr = normalize_addr(client.get("address"))
+    if not addr:
+        return
+    sel = f"address:{addr}"
+    hyprctl_eval(f'hl.dispatch(hl.dsp.window.kill({{ window = "{sel}" }}))')
+
+
+def do_hide_app(clients, monitors, client):
+    """Minimize all visible windows of the active app on its current workspace."""
+    if dock_is_off():
+        return
+    ws_id = (client.get("workspace") or {}).get("id")
+    if not isinstance(ws_id, int) or ws_id < 1:
+        return
+    ident = app_identity(client)
+    target_addr = normalize_addr(client.get("address"))
+    siblings = [
+        c for c in clients
+        if is_normal_visible(c, ws_id) and app_identity(c) == ident and normalize_addr(c.get("address")) != target_addr
+    ]
+    for s in siblings:
+        mon = find_monitor(monitors, s.get("monitor"))
+        minimize_client_fast(s, get_usable_area(mon), ws_id)
+    mon = find_monitor(monitors, client.get("monitor"))
+    do_minimize(client, get_usable_area(mon))
+
+
+def do_hide_others(clients, monitors, client):
+    """Minimize all other non-pinned visible windows on the active workspace."""
+    if dock_is_off():
+        return
+    ws_id = (client.get("workspace") or {}).get("id")
+    if not isinstance(ws_id, int) or ws_id < 1:
+        return
+    ident = app_identity(client)
+    others = [
+        c for c in clients
+        if is_normal_visible(c, ws_id) and app_identity(c) != ident and not c.get("pinned", False)
+    ]
+    for o in others:
+        mon = find_monitor(monitors, o.get("monitor"))
+        minimize_client_fast(o, get_usable_area(mon), ws_id)
+    addr = normalize_addr(client.get("address"))
+    if addr:
+        cmds = [f'hl.dispatch(hl.dsp.focus({{ window = "address:{addr}" }}))']
+        if client.get("floating", False):
+            cmds.append(f'hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = "address:{addr}" }}))')
+        hyprctl_eval("\n".join(cmds))
+
+
+def do_show_all(clients, monitors):
+    """Restore minimized windows onto the current workspace (preferring ones minimized from it)."""
+    active_ws = hyprctl_json("activeworkspace")
+    ws_id = active_ws.get("id")
+    if not isinstance(ws_id, int) or ws_id < 1:
+        return
+    minimized = [c for c in clients if c.get("mapped") and is_minimized(c)]
+    if not minimized:
+        return
+    from_here = [
+        c for c in minimized
+        if any(t.rstrip("*") == f"omarchy-minimized-from-{ws_id}" for t in (c.get("tags") or []))
+    ]
+    targets = from_here if from_here else minimized
+    targets.sort(key=lambda c: int(c.get("focusHistoryID", 999)), reverse=True)
+    for c in targets[:-1]:
+        mon = find_monitor(monitors, c.get("monitor"))
+        unminimize_client_fast(c, get_usable_area(mon), ws_id)
+    last = targets[-1]
+    mon = find_monitor(monitors, last.get("monitor"))
+    do_unminimize(last, get_usable_area(mon))
+
+
+def do_bring_all_front(clients, monitors, client):
+    """Unminimize any minimized windows of this app and raise all its windows on the active workspace."""
+    active_ws = hyprctl_json("activeworkspace")
+    ws_id = active_ws.get("id")
+    if not isinstance(ws_id, int) or ws_id < 1:
+        return
+    ident = app_identity(client)
+    target_addr = normalize_addr(client.get("address"))
+
+    for c in clients:
+        if c.get("mapped") and is_minimized(c) and app_identity(c) == ident:
+            mon = find_monitor(monitors, c.get("monitor"))
+            unminimize_client_fast(c, get_usable_area(mon), ws_id)
+
+    visible_same = [
+        c for c in clients
+        if is_normal_visible(c, ws_id) and app_identity(c) == ident and normalize_addr(c.get("address")) != target_addr
+    ]
+    visible_same.sort(key=lambda c: int(c.get("focusHistoryID", 999)), reverse=True)
+    cmds = []
+    for c in visible_same:
+        addr = normalize_addr(c.get("address"))
+        if addr and c.get("floating", False):
+            cmds.append(f'hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = "address:{addr}" }}))')
+    if target_addr:
+        cmds.append(f'hl.dispatch(hl.dsp.focus({{ window = "address:{target_addr}" }}))')
+        if client.get("floating", False):
+            cmds.append(f'hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = "address:{target_addr}" }}))')
+    if cmds:
+        hyprctl_eval("\n".join(cmds))
+
+
+def do_focus(monitors, client):
+    """Focus any window: unminimize smoothly if minimized, else switch workspace and raise."""
+    addr = normalize_addr(client.get("address"))
+    if not addr:
+        return
+    if is_minimized(client):
+        mon = find_monitor(monitors, client.get("monitor"))
+        do_unminimize(client, get_usable_area(mon))
+        return
+    sel = f"address:{addr}"
+    cmds = [f'hl.dispatch(hl.dsp.focus({{ window = "{sel}" }}))']
+    if client.get("floating", False) and int(client.get("fullscreen", 0)) == 0:
+        cmds.append(f'hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = "{sel}" }}))')
+    hyprctl_eval("\n".join(cmds))
+
+
+def compute_adjacent_workspace_id(ws_id, direction, slots=10):
+    block_base = ((ws_id - 1) // slots) * slots
+    slot = (ws_id - 1) % slots + 1
+    if direction == "prev":
+        next_slot = ((slot - 2) % slots) + 1
+    else:
+        next_slot = (slot % slots) + 1
+    return block_base + next_slot, next_slot
+
+
+def do_move_space(client, direction):
+    """Move target window to the next/previous Space in its monitor's workspace block."""
+    addr = normalize_addr(client.get("address"))
+    if not addr:
+        return
+    ws_id = (client.get("workspace") or {}).get("id")
+    if not isinstance(ws_id, int) or ws_id < 1:
+        active_ws = hyprctl_json("activeworkspace")
+        ws_id = active_ws.get("id")
+    if not isinstance(ws_id, int) or ws_id < 1:
+        return
+    target_ws, _ = compute_adjacent_workspace_id(ws_id, direction)
+    sel = f"address:{addr}"
+    cmds = [
+        f'hl.dispatch(hl.dsp.window.move({{ workspace = "{target_ws}", follow = true, window = "{sel}" }}))',
+        f'hl.dispatch(hl.dsp.focus({{ window = "{sel}" }}))',
+    ]
+    if client.get("floating", False) and int(client.get("fullscreen", 0)) == 0:
+        cmds.append(f'hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = "{sel}" }}))')
+    hyprctl_eval("\n".join(cmds))
+
+
+def build_snapshot():
+    """Return a single JSON snapshot of active window, workspaces, layout, recording, and windows."""
+    clients = hyprctl_json("clients")
+    active_ws = hyprctl_json("activeworkspace")
+    active_raw = hyprctl_json("activewindow")
+    ws_id = active_ws.get("id") if isinstance(active_ws, dict) else 1
+    if not isinstance(ws_id, int) or ws_id < 1:
+        ws_id = 1
+
+    active_addr = normalize_addr(active_raw.get("address") if isinstance(active_raw, dict) else "")
+    active_client = None
+    if active_addr:
+        for c in clients:
+            if normalize_addr(c.get("address")) == active_addr:
+                active_client = c
+                break
+        if active_client is None:
+            active_client = active_raw
+
+    layout = "floating"
+    try:
+        out = subprocess.check_output(["omarchy-hyprland-workspace-layout-current"], text=True, timeout=0.4).strip()
+        if out:
+            layout = out
+    except Exception:
+        pass
+
+    recording = False
+    try:
+        rc = subprocess.run(
+            ["omarchy-capture-screenrecording", "--status"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=0.4,
+            check=False,
+        ).returncode
+        recording = rc == 0
+    except Exception:
+        pass
+
+    cfg_home = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    shell_cfg = load_json_file(os.path.join(cfg_home, "omarchy", "shell.json"))
+    dock_cfg = shell_cfg.get("dock") if isinstance(shell_cfg.get("dock"), dict) else {}
+    dock_off = dock_cfg.get("visibility") == "off"
+    plugins_list = shell_cfg.get("plugins") if isinstance(shell_cfg.get("plugins"), list) else []
+    has_mc = any(
+        isinstance(p, dict) and p.get("id") == "nomanbinbasheer.macos-mission-control"
+        for p in plugins_list
+    )
+
+    active_ident = app_identity(active_client) if active_client else None
+    app_win_count = 0
+    app_vis_count = 0
+    other_vis_count = 0
+    ws_vis_count = 0
+    minimized_all = []
+    minimized_here = 0
+
+    for c in clients:
+        if not c.get("mapped") or c.get("hidden"):
+            continue
+        c_min = is_minimized(c)
+        c_ws = (c.get("workspace") or {}).get("id")
+        if c_min:
+            minimized_all.append(c)
+            if any(t.rstrip("*") == f"omarchy-minimized-from-{ws_id}" for t in (c.get("tags") or [])):
+                minimized_here += 1
+        elif isinstance(c_ws, int) and c_ws == ws_id:
+            ws_vis_count += 1
+            if active_ident is not None:
+                if app_identity(c) == active_ident:
+                    app_vis_count += 1
+                elif not c.get("pinned", False):
+                    other_vis_count += 1
+        if active_ident is not None and app_identity(c) == active_ident:
+            app_win_count += 1
+
+    # Build sorted window list: active workspace first, then other spaces, then minimized.
+    normal_here = []
+    normal_other = []
+    for c in clients:
+        if not c.get("mapped") or c.get("hidden") or is_minimized(c):
+            continue
+        c_ws = (c.get("workspace") or {}).get("id")
+        if not isinstance(c_ws, int) or c_ws < 1:
+            continue
+        if c_ws == ws_id:
+            normal_here.append(c)
+        else:
+            normal_other.append(c)
+
+    normal_here.sort(key=lambda c: int(c.get("focusHistoryID", 999)))
+    normal_other.sort(key=lambda c: ((c.get("workspace") or {}).get("id", 999), int(c.get("focusHistoryID", 999))))
+    minimized_all.sort(key=lambda c: int(c.get("focusHistoryID", 999)))
+
+    ordered = (normal_here + normal_other + minimized_all)[:10]
+    windows_out = []
+    for c in ordered:
+        addr = normalize_addr(c.get("address"))
+        if not addr:
+            continue
+        c_min = is_minimized(c)
+        c_ws = (c.get("workspace") or {}).get("id")
+        c_slot = ((c_ws - 1) % 10 + 1) if (not c_min and isinstance(c_ws, int) and c_ws >= 1) else 0
+        windows_out.append({
+            "address": addr,
+            "class": str(c.get("class") or ""),
+            "title": str(c.get("title") or ""),
+            "workspaceId": int(c_ws) if isinstance(c_ws, int) else 0,
+            "workspaceSlot": c_slot,
+            "minimized": c_min,
+            "focused": addr == active_addr and not c_min,
+            "floating": bool(c.get("floating", False)),
+            "pinned": bool(c.get("pinned", False)),
+        })
+
+    active_out = None
+    if active_client and active_addr:
+        active_out = {
+            "address": active_addr,
+            "class": str(active_client.get("class") or ""),
+            "initialClass": str(active_client.get("initialClass") or ""),
+            "title": str(active_client.get("title") or ""),
+            "pid": int(active_client.get("pid") or 0),
+            "workspaceId": int((active_client.get("workspace") or {}).get("id") or ws_id),
+            "floating": bool(active_client.get("floating", False)),
+            "fullscreen": int(active_client.get("fullscreen") or 0) != 0,
+            "pinned": bool(active_client.get("pinned", False)),
+        }
+
+    _, next_slot = compute_adjacent_workspace_id(ws_id, "next")
+    _, prev_slot = compute_adjacent_workspace_id(ws_id, "prev")
+    cur_slot = (ws_id - 1) % 10 + 1
+
+    return {
+        "active": active_out,
+        "activeWorkspaceId": ws_id,
+        "activeWorkspaceSlot": cur_slot,
+        "nextSpaceSlot": next_slot,
+        "prevSpaceSlot": prev_slot,
+        "layout": layout,
+        "recording": recording,
+        "dockOff": dock_off,
+        "hasTahoeFinder": shutil.which("tahoe-finder") is not None,
+        "hasMissionControl": has_mc,
+        "workspaceVisibleCount": ws_vis_count,
+        "appWindowCount": app_win_count,
+        "appVisibleCount": app_vis_count,
+        "otherVisibleCount": other_vis_count,
+        "minimizedCount": len(minimized_all),
+        "minimizedForWorkspaceCount": minimized_here if minimized_here > 0 else len(minimized_all),
+        "windows": windows_out,
+    }
 
 
 def find_client(clients, addr=None):
@@ -478,16 +974,37 @@ def remember_frame(state, client):
 
 def main():
     if len(sys.argv) < 2:
-        print("Usage: macos-window-snap <zoom|left|right|top|bottom|center|pair|restore> [address]", file=sys.stderr)
+        print(
+            "Usage: macos-window-snap <zoom|left|right|top|bottom|center|pair|restore|"
+            "minimize|unminimize|pin|fullscreen|float|close|quit-app|force-quit|"
+            "hide-app|hide-others|show-all|bring-all-front|focus|move-space|snapshot> [args...]",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
     action = sys.argv[1].lower()
     arg_addr = sys.argv[2] if len(sys.argv) > 2 else None
 
+    if action == "snapshot":
+        print(json.dumps(build_snapshot(), separators=(",", ":")))
+        return
+
     clients = hyprctl_json("clients")
     monitors = hyprctl_json("monitors")
     border = get_option_int("general:border_size", 1)
     state = load_state()
+
+    if action == "show-all":
+        do_show_all(clients, monitors)
+        return
+
+    if action == "move-space":
+        direction = (sys.argv[2] if len(sys.argv) > 2 else "next").lower()
+        target_arg = sys.argv[3] if len(sys.argv) > 3 else None
+        client = find_client(clients, target_arg)
+        if client:
+            do_move_space(client, direction)
+        return
 
     if action == "pair":
         active_ws = hyprctl_json("activeworkspace")
@@ -574,6 +1091,46 @@ def main():
         explicit_x = float(sys.argv[3]) if len(sys.argv) > 4 else None
         explicit_y = float(sys.argv[4]) if len(sys.argv) > 4 else None
         do_unminimize(client, area, explicit_x, explicit_y)
+        return
+
+    if action == "pin":
+        do_pin(client)
+        return
+
+    if action == "fullscreen":
+        do_fullscreen(client)
+        return
+
+    if action == "float":
+        do_float(client)
+        return
+
+    if action == "close":
+        do_close(client)
+        return
+
+    if action == "quit-app":
+        do_quit_app(clients, client)
+        return
+
+    if action == "force-quit":
+        do_force_quit(client)
+        return
+
+    if action == "hide-app":
+        do_hide_app(clients, monitors, client)
+        return
+
+    if action == "hide-others":
+        do_hide_others(clients, monitors, client)
+        return
+
+    if action == "bring-all-front":
+        do_bring_all_front(clients, monitors, client)
+        return
+
+    if action == "focus":
+        do_focus(monitors, client)
         return
 
     if action == "restore":
