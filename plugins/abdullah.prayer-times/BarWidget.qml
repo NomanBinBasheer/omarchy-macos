@@ -13,6 +13,8 @@ BarWidget {
   moduleName: "abdullah.prayer-times"
 
   property string city: ""
+  property string savedCity: ""
+  property string savedCountry: ""
   property var location: null
   property var days: []
   property string loadedDay: ""
@@ -21,11 +23,33 @@ BarWidget {
   readonly property var utcOffset: location && location.timezone ? location.timezone.offset : undefined
   readonly property var display: Model.display(days, now, city, errorText, utcOffset)
   property bool opened: false
+  property bool editingLocation: false
+  property bool savingLocation: false
+  property string locationError: ""
+  property var locationSuggestions: []
+  property int suggestionIndex: 0
+  property string geocodePendingQuery: ""
+  property string geocodeActiveQuery: ""
+  readonly property string openMeteoUserAgent: "omarchy-shell (+https://github.com/omacom/omarchy)"
 
   // macOS 26 Tahoe Liquid Glass design tokens
   readonly property string sfDir: "file://" + (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/assets/macos-sf/"
-  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
+  readonly property string dataHome: Quickshell.env("XDG_DATA_HOME") || (Quickshell.env("HOME") + "/.local/share")
+  readonly property string fontDir: "file://" + dataHome + "/macos-airpods/fonts/"
+  readonly property string fontPath: dataHome + "/macos-airpods/fonts/"
+  property bool fontsPresent: false
+  Process {
+    command: ["test", "-r", root.fontPath + "SF-Pro-Text-Regular.otf", "-a", "-r", root.fontPath + "SF-Pro-Text-Semibold.otf"]
+    running: true
+    onExited: function(code) { root.fontsPresent = code === 0 }
+  }
+  FontLoader { id: sfText; source: root.fontsPresent ? root.fontDir + "SF-Pro-Text-Regular.otf" : "" }
+  FontLoader { id: sfTextSemibold; source: root.fontsPresent ? root.fontDir + "SF-Pro-Text-Semibold.otf" : "" }
+  readonly property bool sfReady: sfText.status === FontLoader.Ready && sfTextSemibold.status === FontLoader.Ready
+  readonly property string uiFont: sfReady ? sfText.name : (Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans")
   readonly property color barFg: bar ? bar.barForeground : Commons.Color.foreground
+  readonly property bool fgIsLight: (barFg.r * 0.299 + barFg.g * 0.587 + barFg.b * 0.114) >= 0.5
+  readonly property color barInk: fgIsLight ? "#FFFFFF" : "#000000"
   readonly property color appleBlue: "#0A84FF"
   readonly property color appleGreen: "#30D158"
   readonly property color appleTeal: "#00C7BE"
@@ -71,8 +95,89 @@ BarWidget {
     popup.refreshAnchor()
     opened = true
   }
-  function close() { opened = false }
+  function close() {
+    if (editingLocation) cancelEditingLocation()
+    opened = false
+  }
   function togglePanel() { if (opened) close(); else open() }
+
+  function scriptPath() {
+    return decodeURIComponent(Qt.resolvedUrl("calendar.py").toString().replace(/^file:\/\//, ""))
+  }
+
+  function startEditingLocation() {
+    editingLocation = true
+    savingLocation = false
+    locationError = ""
+    locationSuggestions = []
+    suggestionIndex = 0
+    Qt.callLater(function() {
+      locationField.text = root.savedCity || ""
+      locationField.selectAll()
+      locationField.forceActiveFocus()
+    })
+  }
+
+  function cancelEditingLocation() {
+    editingLocation = false
+    savingLocation = false
+    locationError = ""
+    locationSuggestions = []
+    suggestionIndex = 0
+    geocodeDebounce.stop()
+    Qt.callLater(function() { if (root.opened && keys) keys.forceActiveFocus() })
+  }
+
+  function requestGeocode() {
+    var query = locationField.text.trim()
+    if (query.length < 2) { locationSuggestions = []; return }
+    geocodePendingQuery = query
+    if (!geocodeProc.running) startGeocode()
+  }
+
+  function startGeocode() {
+    geocodeActiveQuery = geocodePendingQuery
+    geocodeProc.command = ["curl", "-fsS", "--max-time", "5", "--max-filesize", "262144",
+      "-A", root.openMeteoUserAgent,
+      "https://geocoding-api.open-meteo.com/v1/search?name=" + encodeURIComponent(geocodeActiveQuery) + "&count=5&language=en&format=json"]
+    geocodeProc.running = true
+  }
+
+  function applyLocation(choice) {
+    if (!choice || !choice.name) return
+    var args = ["python3", scriptPath(), "--city", choice.name]
+    if (choice.country) args = args.concat(["--country", choice.country])
+    if (choice.latitude !== null && choice.latitude !== undefined
+        && choice.longitude !== null && choice.longitude !== undefined) {
+      args = args.concat(["--latitude", String(choice.latitude), "--longitude", String(choice.longitude)])
+    }
+    if (choice.timezone) args = args.concat(["--zone", choice.timezone])
+    savingLocation = true
+    locationError = ""
+    geocodeDebounce.stop()
+    if (calendarProc.running) calendarProc.running = false
+    calendarProc.command = args
+    calendarProc.running = true
+  }
+
+  function commitLocation() {
+    var choice = Model.locationCommit(locationField.text, locationSuggestions, suggestionIndex)
+    if (!choice) { cancelEditingLocation(); return }
+    if ((choice.latitude === null || choice.latitude === undefined) && !choice.country) {
+      locationError = "Pick a city from the list or enter City, Country"
+      return
+    }
+    applyLocation(choice)
+  }
+
+  function detectLocation() {
+    savingLocation = true
+    locationError = ""
+    geocodeDebounce.stop()
+    if (calendarProc.running) calendarProc.running = false
+    calendarProc.command = ["python3", scriptPath(), "--detect"]
+    calendarProc.running = true
+  }
 
   onOpenedChanged: {
     if (!root.bar) return
@@ -88,8 +193,7 @@ BarWidget {
   // timetable (downloaded once per month) and the UTC offset. `force` re-downloads.
   function refresh(force) {
     if (calendarProc.running) return
-    var script = decodeURIComponent(Qt.resolvedUrl("calendar.py").toString().replace(/^file:\/\//, ""))
-    calendarProc.command = ["python3", script].concat(force === true ? ["--refresh"] : [])
+    calendarProc.command = ["python3", scriptPath()].concat(force === true ? ["--refresh"] : [])
     calendarProc.running = true
   }
 
@@ -126,6 +230,12 @@ BarWidget {
 
   Process {
     id: calendarProc
+    onExited: function(exitCode) {
+      if (exitCode !== 0 && root.savingLocation) {
+        root.savingLocation = false
+        if (!root.locationError) root.locationError = "Unable to update location. Try again."
+      }
+    }
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
@@ -133,17 +243,43 @@ BarWidget {
           var result = JSON.parse(text)
           if (result.city && result.city !== root.city) root.days = []
           root.city = result.city || ""
+          root.savedCity = result.savedCity || ""
+          root.savedCountry = result.savedCountry || ""
           root.location = { timezone: { offset: Number(result.offset) || 0 } }
           root.days = Array.isArray(result.days) ? result.days : []
           root.loadedDay = Model.dayKey(root.now, root.utcOffset)
           // "· showing saved times" is informational; only block when nothing is cached.
           root.errorText = root.days.length ? "" : (result.error || "No saved timetable yet. Click refresh while online.")
+          if (root.savingLocation) {
+            root.savingLocation = false
+            if (result.error) root.locationError = String(result.error)
+            else root.cancelEditingLocation()
+          }
         } catch (error) {
           root.errorText = "Unable to read prayer times. Click refresh to retry."
+          if (root.savingLocation) {
+            root.savingLocation = false
+            root.locationError = "Unable to update location. Try again."
+          }
         }
       }
     }
   }
+
+  Process {
+    id: geocodeProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.locationSuggestions = root.editingLocation ? Model.parseGeocodingResults(text) : []
+        root.suggestionIndex = 0
+        if (root.editingLocation && root.geocodePendingQuery !== root.geocodeActiveQuery)
+          Qt.callLater(root.startGeocode)
+      }
+    }
+  }
+
+  Timer { id: geocodeDebounce; interval: 280; onTriggered: root.requestGeocode() }
 
   // ==================== REUSABLE APPLE LIQUID GLASS SURFACE ====================
   component LiquidGlassTile: Rectangle {
@@ -243,17 +379,18 @@ BarWidget {
           anchors.verticalCenter: parent.verticalCenter
           iconSize: Style.space(12)
           icon: "moon-stars-fill"
-          opacity: root.opened ? 1.0 : 0.85
+          opacity: 1.0
         }
 
         Text {
           anchors.verticalCenter: parent.verticalCenter
           textFormat: Text.PlainText
           text: root.display.text
-          color: root.opened ? "#FFFFFF" : root.barFg
+          color: root.barInk
           font.family: root.uiFont
           font.pixelSize: Style.space(12.5)
-          font.weight: Font.Medium
+          font.weight: root.sfReady ? Font.DemiBold : Font.Medium
+          renderType: Text.NativeRendering
         }
       }
     }
@@ -327,9 +464,16 @@ BarWidget {
       scale: 0.95 + 0.05 * shown
       transformOrigin: Item.Top
 
+      // Absorb clicks on the glass cards so clicking near a control does not dismiss the popup.
+      MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+      }
+
       PanelKeyCatcher {
         id: keys
         anchors.fill: parent
+        blocked: root.editingLocation
         onCloseRequested: root.close()
 
         Column {
@@ -351,7 +495,7 @@ BarWidget {
 
               Item {
                 width: parent.width
-                implicitHeight: Style.space(44)
+                implicitHeight: Math.max(Style.space(46), headerCol.implicitHeight)
 
                 // Solid white Tahoe circular badge with Emerald Crescent & Star
                 Rectangle {
@@ -368,10 +512,11 @@ BarWidget {
                 }
 
                 Column {
+                  id: headerCol
                   anchors.left: heroBadge.right; anchors.leftMargin: Style.space(12)
                   anchors.right: refreshBtn.left; anchors.rightMargin: Style.space(8)
                   anchors.verticalCenter: parent.verticalCenter
-                  spacing: Style.space(2)
+                  spacing: Style.space(4)
 
                   Row {
                     spacing: Style.space(7)
@@ -406,20 +551,51 @@ BarWidget {
                     }
                   }
 
-                  Row {
-                    width: parent.width
-                    spacing: Style.space(5)
-                    SfIcon { anchors.verticalCenter: parent.verticalCenter; iconSize: Style.space(10.5); icon: "location-fill"; opacity: 0.78 }
-                    Text {
-                      anchors.verticalCenter: parent.verticalCenter
-                      width: parent.width - Style.space(16)
-                      textFormat: Text.PlainText
-                      text: (root.city || "Detecting city…") + " · " + (root.display.date || Qt.formatDate(root.now, "d MMM yyyy"))
-                      color: root.textSecondary
-                      font.family: root.uiFont
-                      font.pixelSize: Style.space(11.5)
-                      font.weight: Font.Medium
-                      elide: Text.ElideRight
+                  // Clickable frosted location pill (opens inline city picker)
+                  Rectangle {
+                    id: locPill
+                    width: Math.min(headerCol.width, locRow.implicitWidth + Style.space(16))
+                    height: Style.space(24)
+                    radius: height / 2
+                    color: (locMa.containsMouse || root.editingLocation) ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.10)
+                    border.width: 1
+                    border.color: (locMa.containsMouse || root.editingLocation) ? Qt.rgba(1, 1, 1, 0.34) : Qt.rgba(1, 1, 1, 0.18)
+                    Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+
+                    Row {
+                      id: locRow
+                      anchors.centerIn: parent
+                      spacing: Style.space(5)
+                      SfIcon { anchors.verticalCenter: parent.verticalCenter; iconSize: Style.space(10.5); icon: "location-fill"; opacity: 0.85 }
+                      Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, Math.max(Style.space(80), headerCol.width - Style.space(44)))
+                        textFormat: Text.PlainText
+                        text: (root.city || "Detecting city…") + " · " + (root.display.date || Qt.formatDate(root.now, "d MMM yyyy"))
+                        color: root.textPrimary
+                        font.family: root.uiFont
+                        font.pixelSize: Style.space(11.5)
+                        font.weight: Font.Medium
+                        elide: Text.ElideRight
+                      }
+                      SfIcon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        iconSize: Style.space(10)
+                        icon: "pencil"
+                        opacity: (locMa.containsMouse || root.editingLocation) ? 1.0 : 0.78
+                        Behavior on opacity { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+                      }
+                    }
+
+                    MouseArea {
+                      id: locMa
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: {
+                        if (root.editingLocation) root.cancelEditingLocation()
+                        else root.startEditingLocation()
+                      }
                     }
                   }
                 }
@@ -456,6 +632,141 @@ BarWidget {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: root.refresh(true)
+                  }
+                }
+              }
+
+              // Inline macOS Glass City Search Field
+              Rectangle {
+                visible: root.editingLocation
+                width: parent.width
+                height: Style.space(34)
+                radius: height / 2
+                color: Qt.rgba(0, 0, 0, 0.30)
+                border.width: 1.5
+                border.color: locationField.activeFocus ? root.appleBlue : Qt.rgba(1, 1, 1, 0.24)
+
+                TextInput {
+                  id: locationField
+                  anchors.fill: parent
+                  anchors.leftMargin: Style.space(14)
+                  anchors.rightMargin: Style.space(58)
+                  verticalAlignment: TextInput.AlignVCenter
+                  enabled: !root.savingLocation
+                  color: "#FFFFFF"
+                  selectionColor: root.appleBlue
+                  font.family: root.uiFont
+                  font.pixelSize: Style.space(13)
+                  font.weight: Font.Medium
+                  clip: true
+                  onTextChanged: {
+                    root.locationError = ""
+                    if (root.editingLocation && !root.savingLocation) geocodeDebounce.restart()
+                  }
+
+                  Text {
+                    anchors.fill: parent
+                    verticalAlignment: Text.AlignVCenter
+                    visible: locationField.text.length === 0
+                    textFormat: Text.PlainText
+                    text: "Search city (e.g. Lahore)…"
+                    color: Qt.rgba(1, 1, 1, 0.45)
+                    font.family: root.uiFont
+                    font.pixelSize: Style.space(12.5)
+                  }
+
+                  Keys.onPressed: function(event) {
+                    if (event.key === Qt.Key_Escape) { root.cancelEditingLocation(); event.accepted = true }
+                    else if (event.key === Qt.Key_Down) { if (root.suggestionIndex < root.locationSuggestions.length - 1) root.suggestionIndex++; event.accepted = true }
+                    else if (event.key === Qt.Key_Up) { if (root.suggestionIndex > 0) root.suggestionIndex--; event.accepted = true }
+                    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { root.commitLocation(); event.accepted = true }
+                  }
+                }
+
+                Row {
+                  anchors.right: parent.right
+                  anchors.rightMargin: Style.space(6)
+                  anchors.verticalCenter: parent.verticalCenter
+                  spacing: Style.space(4)
+
+                  Rectangle {
+                    visible: !root.savingLocation
+                    width: Style.space(22); height: width; radius: width / 2
+                    color: autoMa.containsMouse ? Qt.rgba(1, 1, 1, 0.24) : Qt.rgba(1, 1, 1, 0.12)
+                    SfIcon { anchors.centerIn: parent; iconSize: Style.space(11); icon: "location-fill" }
+                    MouseArea { id: autoMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.detectLocation() }
+                  }
+
+                  Rectangle {
+                    visible: !root.savingLocation
+                    width: Style.space(22); height: width; radius: width / 2
+                    color: cancelMa.containsMouse ? Qt.rgba(1, 1, 1, 0.24) : Qt.rgba(1, 1, 1, 0.12)
+                    SfIcon { anchors.centerIn: parent; iconSize: Style.space(10); icon: "xmark" }
+                    MouseArea { id: cancelMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.cancelEditingLocation() }
+                  }
+                }
+              }
+
+              Text {
+                visible: root.editingLocation && root.locationError !== ""
+                width: parent.width
+                leftPadding: Style.space(6)
+                textFormat: Text.PlainText
+                text: root.locationError
+                color: root.appleAmber
+                font.family: root.uiFont
+                font.pixelSize: Style.space(11.5)
+                wrapMode: Text.WordWrap
+              }
+
+              // Geocoding autocomplete dropdown
+              Column {
+                visible: root.editingLocation && !root.savingLocation && root.locationSuggestions.length > 0
+                width: parent.width
+                spacing: Style.space(3)
+
+                Repeater {
+                  model: root.locationSuggestions
+
+                  Rectangle {
+                    required property var modelData
+                    required property int index
+                    width: parent.width
+                    height: Style.space(34)
+                    radius: Style.space(10)
+                    color: index === root.suggestionIndex ? Qt.rgba(10 / 255, 132 / 255, 1, 0.35) : Qt.rgba(1, 1, 1, 0.06)
+
+                    RowLayout {
+                      anchors.fill: parent
+                      anchors.leftMargin: Style.space(12); anchors.rightMargin: Style.space(12)
+                      spacing: Style.space(6)
+                      Text {
+                        textFormat: Text.PlainText
+                        text: modelData.name
+                        color: "#FFFFFF"
+                        font.family: root.uiFont
+                        font.pixelSize: Style.space(13)
+                        font.weight: Font.DemiBold
+                      }
+                      Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        visible: text !== ""
+                        text: modelData.description
+                        color: root.textSecondary
+                        font.family: root.uiFont
+                        font.pixelSize: Style.space(12)
+                        elide: Text.ElideRight
+                      }
+                    }
+
+                    MouseArea {
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onPositionChanged: root.suggestionIndex = index
+                      onClicked: root.applyLocation(modelData)
+                    }
                   }
                 }
               }

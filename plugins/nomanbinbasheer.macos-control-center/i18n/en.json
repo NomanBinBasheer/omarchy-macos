@@ -32,5 +32,9 @@
   "music": "Music",
   "airpodsLeft": "L",
   "airpodsRight": "R",
-  "airpodsCase": "Case: %1%"
+  "airpodsCase": "Case: %1%",
+  "builtInSpeakers": "Built-in Speakers",
+  "wiredHeadphones": "Wired Headphones",
+  "builtInMic": "Built-in Microphone",
+  "noOutputs": "No audio outputs available"
 }

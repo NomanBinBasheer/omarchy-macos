@@ -1,6 +1,6 @@
 // Back off missing prompts and fast device errors; ordinary mismatches
 // and a full scan window without a finger keep the normal swipe interval.
-var MATCH_RETRY_MS = 250
+var MATCH_RETRY_MS = 120
 var FAST_ERROR_MS = 2000
 var NUDGE_COOLDOWN_MS = 2000
 var IDLE_CLEAR_MS = 32000
@@ -15,6 +15,25 @@ var REACH_TIMEOUT_MS = 20000
 var SLEEP_GAP_MS = 2000
 // Ignore transient misses while the asynchronous resume restart lands.
 var RESUME_GRACE_MS = 5000
+
+function classifyMessage(message, isError) {
+  var s = String(message || "").trim()
+  if (!s) return isError ? "retry" : "none"
+  if (/timed?\s*out/i.test(s)) return "timeout"
+  if (/failed to match|not match|try again|center|too short|too fast|too slow|remove your finger|swipe.*again|retry|disconnected|unknown error/i.test(s)) {
+    return "retry"
+  }
+  if (/place your|swipe your|scan your|touch/i.test(s) && !isError) return "prompt"
+  return isError ? "retry" : "prompt"
+}
+
+function friendlyFeedback(message) {
+  var s = String(message || "").trim()
+  if (/center/i.test(s)) return "Center your finger and try again"
+  if (/too (fast|short)/i.test(s)) return "Hold finger slightly longer"
+  if (/remove/i.test(s)) return "Lift and touch again"
+  return "Try Again"
+}
 
 function retryDelayMs(streak) {
   if (streak <= 0) return MATCH_RETRY_MS
@@ -83,6 +102,8 @@ if (typeof module !== "undefined") {
     RESUME_GRACE_MS: RESUME_GRACE_MS,
     spannedSleep: spannedSleep,
     classifyProbe: classifyProbe,
+    classifyMessage: classifyMessage,
+    friendlyFeedback: friendlyFeedback,
     inResumeGrace: inResumeGrace,
     retryDelayMs: retryDelayMs,
     nextStreak: nextStreak,

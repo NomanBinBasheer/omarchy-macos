@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+"""Audio device listing and switching helper for macOS Tahoe shell plugins.
+
+Handles:
+- Filtering out unplugged/unavailable ALSA ports (e.g. dead HDMI2/3, unplugged jacks)
+- Friendly macOS-style names & icons (Built-in Speakers, Wired Headphones, monitor EDID names, AirPods)
+- Split Intel SOF / UCM2 analog profiles (showing both Built-in Speakers and Wired Headphones
+  when wired headphones are plugged in, switching the card profile seamlessly on click)
+- Moving active playback/capture streams via omarchy-audio-output-set-default / input-set-default
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ENV = {**os.environ, "LC_ALL": "C"}
+
+
+def run_json(cmd):
+    try:
+        out = subprocess.check_output(cmd, env=ENV, stderr=subprocess.DEVNULL, timeout=3)
+        return json.loads(out.decode("utf-8", errors="replace"))
+    except Exception:
+        return None
+
+
+def run_text(cmd):
+    try:
+        out = subprocess.check_output(cmd, env=ENV, stderr=subprocess.DEVNULL, timeout=3)
+        return out.decode("utf-8", errors="replace").strip()
+    except Exception:
+        return ""
+
+
+def get_airpods_mac():
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime:
+        return ""
+    p = Path(runtime) / "macos-airpods" / "state.json"
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("connected") is True:
+            return str(data.get("address") or "").upper().replace(":", "_")
+    except Exception:
+        pass
+    return ""
+
+
+def get_fronted_sink():
+    return run_text(["omarchy-audio-tuning", "fronted-sink"])
+
+
+def sink_is_available(sink, fronted):
+    name = str(sink.get("name") or "")
+    if not name or name.startswith("omarchy_speaker_tuning"):
+        return False
+    if fronted and name == fronted:
+        return False
+    ports = sink.get("ports") or []
+    if not ports:
+        return True
+    return any(str(p.get("availability") or "") != "not available" for p in ports)
+
+
+def source_is_available(src):
+    name = str(src.get("name") or "")
+    if not name or name.endswith(".monitor") or name == "quickshell":
+        return False
+    ports = src.get("ports") or []
+    if not ports:
+        return True
+    return any(str(p.get("availability") or "") != "not available" for p in ports)
+
+
+def build_hdmi_product_map(cards):
+    """Map (card_name, port_name) -> monitor product name from card ports."""
+    products = {}
+    for card in cards or []:
+        cname = str(card.get("name") or "")
+        ports = card.get("ports") or {}
+        if isinstance(ports, dict):
+            for pname, pinfo in ports.items():
+                props = (pinfo or {}).get("properties") or {}
+                prod = str(props.get("device.product.name") or "").strip()
+                if prod:
+                    products[(cname, pname)] = prod
+    return products
+
+
+def clean_device_name(raw):
+    s = str(raw or "").strip()
+    s = re.sub(r"^.*High Definition Audio Controller\s*", "", s, flags=re.I)
+    s = re.sub(r"^Built-?in Audio\s*", "", s, flags=re.I)
+    s = re.sub(r"^sof-soundwire\s+", "", s, flags=re.I)
+    s = re.sub(r"\s*\(Stereo\)\s*$", "", s, flags=re.I)
+    s = re.sub(r"\s+Output\s*$", "", s, flags=re.I)
+    s = re.sub(r"\s+Input\s*$", "", s, flags=re.I)
+    return s.strip()
+
+
+def classify_output(sink, airpods_mac, hdmi_products):
+    name = str(sink.get("name") or "")
+    props = sink.get("properties") or {}
+    desc = str(sink.get("description") or props.get("node.description") or "")
+    nick = str(props.get("node.nick") or "")
+    card_name = str(props.get("device.name") or "")
+    active_port = str(sink.get("active_port") or "")
+    lower = f"{name} {desc} {nick}".lower()
+
+    if name.startswith("bluez_output."):
+        norm = name.upper().replace(":", "_")
+        is_pods = (bool(airpods_mac) and airpods_mac in norm) or ("airpod" in lower)
+        label = str(props.get("device.description") or desc or nick or "Bluetooth Audio").strip()
+        return {
+            "label": label[:64],
+            "sublabel": "AirPods" if is_pods else "Bluetooth",
+            "kind": "airpods" if is_pods else "bluetooth",
+            "order": 20 if is_pods else 25,
+        }
+
+    if "HiFi__Speaker__sink" in name or active_port == "[Out] Speaker" or nick.lower() == "speaker":
+        return {
+            "label": "Built-in Speakers",
+            "sublabel": "Internal",
+            "kind": "speaker",
+            "order": 10,
+        }
+
+    if "HiFi__Headphones__sink" in name or active_port == "[Out] Headphones" or "headphone" in lower:
+        return {
+            "label": "Wired Headphones",
+            "sublabel": "3.5mm Jack",
+            "kind": "headphones",
+            "order": 15,
+        }
+
+    if "hdmi" in lower or "displayport" in lower:
+        prod = hdmi_products.get((card_name, active_port), "")
+        if not prod:
+            m = re.search(r"\[([^\]]+)\]", desc)
+            if m:
+                prod = m.group(1).strip()
+        label = prod or clean_device_name(nick or desc) or "HDMI Output"
+        return {
+            "label": label[:64],
+            "sublabel": "HDMI",
+            "kind": "hdmi",
+            "order": 50,
+        }
+
+    if props.get("device.bus") == "usb" or ".usb-" in name:
+        label = clean_device_name(desc or nick) or "USB Audio"
+        return {
+            "label": label[:64],
+            "sublabel": "USB",
+            "kind": "usb",
+            "order": 30,
+        }
+
+    label = clean_device_name(nick or desc) or name
+    return {
+        "label": label[:64],
+        "sublabel": "",
+        "kind": "speaker",
+        "order": 40,
+    }
+
+
+def classify_input(src, airpods_mac):
+    name = str(src.get("name") or "")
+    props = src.get("properties") or {}
+    desc = str(src.get("description") or props.get("node.description") or "")
+    nick = str(props.get("node.nick") or "")
+    active_port = str(src.get("active_port") or "")
+    lower = f"{name} {desc} {nick}".lower()
+
+    if name.startswith("bluez_input."):
+        norm = name.upper().replace(":", "_")
+        is_pods = (bool(airpods_mac) and airpods_mac in norm) or ("airpod" in lower)
+        label = str(props.get("device.description") or desc or nick or "Bluetooth Mic").strip()
+        return {
+            "label": label[:64],
+            "sublabel": "AirPods" if is_pods else "Bluetooth",
+            "kind": "airpods" if is_pods else "bluetooth",
+            "order": 20,
+        }
+
+    if "HiFi__Mic1__source" in name or "digital microphone" in lower:
+        return {
+            "label": "Built-in Microphone",
+            "sublabel": "Internal",
+            "kind": "mic",
+            "order": 10,
+        }
+
+    if "HiFi__Mic2__source" in name or active_port == "[In] Mic2" or "headset" in lower:
+        return {
+            "label": "Headset Microphone",
+            "sublabel": "3.5mm Jack",
+            "kind": "headset-mic",
+            "order": 15,
+        }
+
+    if props.get("device.bus") == "usb" or ".usb-" in name:
+        label = clean_device_name(desc or nick) or "USB Microphone"
+        return {
+            "label": label[:64],
+            "sublabel": "USB",
+            "kind": "usb-mic",
+            "order": 25,
+        }
+
+    label = clean_device_name(nick or desc) or name
+    return {
+        "label": label[:64],
+        "sublabel": "",
+        "kind": "mic",
+        "order": 30,
+    }
+
+
+def find_alternate_analog_outputs(cards, existing_sink_names):
+    """For Intel SOF / UCM2 split Speaker/Headphones cards, expose the alternate
+    analog output whenever wired headphones are plugged in so the user can toggle
+    between Wired Headphones and Built-in Speakers in one click.
+    """
+    extras = []
+    for card in cards or []:
+        cname = str(card.get("name") or "")
+        if not cname.startswith("alsa_card."):
+            continue
+        ports = card.get("ports") or {}
+        if not isinstance(ports, dict):
+            continue
+
+        hp_port = ports.get("[Out] Headphones")
+        spk_port = ports.get("[Out] Speaker")
+        if not hp_port or not spk_port:
+            continue
+
+        hp_avail = str(hp_port.get("availability") or "") == "available"
+        if not hp_avail:
+            # Wired headphones aren't plugged in: never offer Headphones!
+            continue
+
+        active_profile = str(card.get("active_profile") or "")
+        hp_profiles = list(hp_port.get("profiles") or [])
+        spk_profiles = list(spk_port.get("profiles") or [])
+        base = cname[len("alsa_card."):]
+
+        if active_profile in hp_profiles and active_profile not in spk_profiles and spk_profiles:
+            target = f"alsa_output.{base}.HiFi__Speaker__sink"
+            if target not in existing_sink_names:
+                extras.append({
+                    "nodeName": target,
+                    "pwId": 0,
+                    "label": "Built-in Speakers",
+                    "sublabel": "Internal",
+                    "kind": "speaker",
+                    "active": False,
+                    "cardName": cname,
+                    "profileName": spk_profiles[0],
+                    "order": 10,
+                })
+        elif active_profile in spk_profiles and active_profile not in hp_profiles and hp_profiles:
+            target = f"alsa_output.{base}.HiFi__Headphones__sink"
+            if target not in existing_sink_names:
+                extras.append({
+                    "nodeName": target,
+                    "pwId": 0,
+                    "label": "Wired Headphones",
+                    "sublabel": "3.5mm Jack",
+                    "kind": "headphones",
+                    "active": False,
+                    "cardName": cname,
+                    "profileName": hp_profiles[0],
+                    "order": 15,
+                })
+    return extras
+
+
+def cmd_list():
+    sinks = run_json(["pactl", "-f", "json", "list", "sinks"]) or []
+    sources = run_json(["pactl", "-f", "json", "list", "sources"]) or []
+    cards = run_json(["pactl", "-f", "json", "list", "cards"]) or []
+    default_sink = run_text(["pactl", "get-default-sink"])
+    default_source = run_text(["pactl", "get-default-source"])
+    fronted = get_fronted_sink()
+    airpods_mac = get_airpods_mac()
+    hdmi_products = build_hdmi_product_map(cards)
+
+    outputs = []
+    seen_sinks = set()
+    for s in sinks:
+        name = str(s.get("name") or "")
+        is_def = (name == default_sink)
+        if not is_def and not sink_is_available(s, fronted):
+            continue
+        meta = classify_output(s, airpods_mac, hdmi_products)
+        props = s.get("properties") or {}
+        pw_id = int(props.get("object.id") or s.get("index") or 0)
+        outputs.append({
+            "nodeName": name,
+            "pwId": pw_id,
+            "label": meta["label"],
+            "sublabel": meta["sublabel"],
+            "kind": meta["kind"],
+            "active": is_def,
+            "cardName": "",
+            "profileName": "",
+            "order": meta["order"],
+        })
+        seen_sinks.add(name)
+
+    outputs.extend(find_alternate_analog_outputs(cards, seen_sinks))
+    outputs.sort(key=lambda x: (x["order"], x["label"].lower()))
+
+    inputs = []
+    for s in sources:
+        name = str(s.get("name") or "")
+        is_def = (name == default_source)
+        if name.endswith(".monitor") or name == "quickshell":
+            continue
+        if not is_def and not source_is_available(s):
+            continue
+        meta = classify_input(s, airpods_mac)
+        props = s.get("properties") or {}
+        pw_id = int(props.get("object.id") or s.get("index") or 0)
+        inputs.append({
+            "nodeName": name,
+            "pwId": pw_id,
+            "label": meta["label"],
+            "sublabel": meta["sublabel"],
+            "kind": meta["kind"],
+            "active": is_def,
+            "order": meta["order"],
+        })
+    inputs.sort(key=lambda x: (x["order"], x["label"].lower()))
+
+    active_output_label = ""
+    active_output_kind = "speaker"
+    for o in outputs:
+        if o["active"]:
+            active_output_label = o["label"]
+            active_output_kind = o["kind"]
+            break
+
+    active_input_label = ""
+    for i in inputs:
+        if i["active"]:
+            active_input_label = i["label"]
+            break
+
+    print(json.dumps({
+        "defaultSink": default_sink,
+        "defaultSource": default_source,
+        "activeOutputLabel": active_output_label,
+        "activeOutputKind": active_output_kind,
+        "activeInputLabel": active_input_label,
+        "outputs": outputs,
+        "inputs": inputs,
+    }))
+
+
+def find_node_pw_id(kind, node_name):
+    items = run_json(["pactl", "-f", "json", "list", kind]) or []
+    for item in items:
+        if str(item.get("name") or "") == node_name:
+            props = item.get("properties") or {}
+            return int(props.get("object.id") or item.get("index") or 0)
+    return 0
+
+
+def cmd_set_output(args):
+    if len(args) < 1:
+        sys.exit(2)
+    node_name = args[0]
+    card_name = args[1] if len(args) >= 2 else ""
+    profile_name = args[2] if len(args) >= 3 else ""
+
+    if card_name and profile_name:
+        subprocess.run(
+            ["pactl", "set-card-profile", card_name, profile_name],
+            env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3
+        )
+        # Wait briefly for PipeWire/WirePlumber to publish the new profile's sink
+        pw_id = 0
+        for _ in range(25):
+            pw_id = find_node_pw_id("sinks", node_name)
+            if pw_id > 0:
+                break
+            time.sleep(0.06)
+    else:
+        pw_id = find_node_pw_id("sinks", node_name)
+
+    if pw_id > 0:
+        subprocess.run(
+            ["omarchy-audio-output-set-default", str(pw_id), node_name],
+            env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4
+        )
+    else:
+        subprocess.run(
+            ["pactl", "set-default-sink", node_name],
+            env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3
+        )
+
+
+def cmd_set_input(args):
+    if len(args) < 1:
+        sys.exit(2)
+    node_name = args[0]
+    pw_id = find_node_pw_id("sources", node_name)
+    if pw_id > 0:
+        subprocess.run(
+            ["omarchy-audio-input-set-default", str(pw_id), node_name],
+            env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4
+        )
+    else:
+        subprocess.run(
+            ["pactl", "set-default-source", node_name],
+            env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3
+        )
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("Usage: macos-audio-switch <list|set-output|set-input> ...", file=sys.stderr)
+        sys.exit(2)
+    cmd = sys.argv[1]
+    if cmd == "list":
+        cmd_list()
+    elif cmd == "set-output":
+        cmd_set_output(sys.argv[2:])
+    elif cmd == "set-input":
+        cmd_set_input(sys.argv[2:])
+    else:
+        print(f"Unknown command: {cmd}", file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

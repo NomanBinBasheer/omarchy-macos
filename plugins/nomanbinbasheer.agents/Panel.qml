@@ -1145,6 +1145,8 @@ Panel {
 
   // ==================== TOP BAR AGENTS BUTTON (APPLE SF SYMBOLS SPARKLES) ====================
   readonly property string sfDir: "file://" + (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/assets/macos-sf/"
+  readonly property bool barIsLightFg: (root.barForeground.r * 0.299 + root.barForeground.g * 0.587 + root.barForeground.b * 0.114) >= 0.5
+  readonly property color barInk: barIsLightFg ? "#FFFFFF" : "#000000"
 
   Item {
     id: button
@@ -1161,33 +1163,59 @@ Panel {
       border.color: Qt.rgba(1, 1, 1, 0.34)
       Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
-      Image {
+      // Crisp optical-weight Apple SF Symbols sparkles in pure menu bar white/black
+      Canvas {
+        id: sparklesCanvas
         anchors.centerIn: parent
-        width: Style.space(16)
-        height: Style.space(16)
-        source: root.sfDir + "sparkles.svg"
-        sourceSize: Qt.size(48, 48)
-        fillMode: Image.PreserveAspectFit
-        smooth: true
-        mipmap: true
-        opacity: root.opened ? 1.0 : 0.90
+        width: Style.spaceReal(17)
+        height: Style.spaceReal(17)
+        antialiasing: true
+        renderStrategy: Canvas.Cooperative
         scale: barBtnMouse.pressed ? 0.90 : 1.0
         Behavior on scale { NumberAnimation { duration: Style.duration(100); easing.type: Easing.OutCubic } }
+
+        property color ink: root.barInk
+        onInkChanged: requestPaint()
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+
+        function drawSparkle(ctx, cx, cy, rx, ry, k) {
+          ctx.beginPath()
+          ctx.moveTo(cx, cy - ry)
+          ctx.bezierCurveTo(cx, cy - ry * k, cx + rx * k, cy, cx + rx, cy)
+          ctx.bezierCurveTo(cx + rx * k, cy, cx, cy + ry * k, cx, cy + ry)
+          ctx.bezierCurveTo(cx, cy + ry * k, cx - rx * k, cy, cx - rx, cy)
+          ctx.bezierCurveTo(cx - rx * k, cy, cx, cy - ry * k, cx, cy - ry)
+          ctx.closePath()
+          ctx.fill()
+        }
+
+        onPaint: {
+          var ctx = getContext("2d")
+          ctx.clearRect(0, 0, width, height)
+          if (width <= 2 || height <= 2) return
+          var u = width / 17.0
+          ctx.fillStyle = ink
+          // Main large four-point star (bottom-right)
+          drawSparkle(ctx, 10.1 * u, 10.5 * u, 6.2 * u, 6.4 * u, 0.24)
+          // Medium secondary four-point star (upper-left)
+          drawSparkle(ctx, 4.1 * u, 5.9 * u, 3.4 * u, 3.6 * u, 0.28)
+          // Small accent four-point star (top-center)
+          drawSparkle(ctx, 8.6 * u, 2.5 * u, 2.2 * u, 2.3 * u, 0.34)
+        }
       }
 
       // Subtle Apple Red notification dot when any limit is >= 90%
       Rectangle {
         visible: root.alarming
-        anchors.top: parent.top
-        anchors.right: parent.right
-        anchors.topMargin: Style.space(2)
-        anchors.rightMargin: Style.space(2.5)
-        width: Style.space(5.5)
+        anchors.top: sparklesCanvas.top
+        anchors.right: sparklesCanvas.right
+        anchors.topMargin: Style.spaceReal(-1.5)
+        anchors.rightMargin: Style.spaceReal(-3.5)
+        width: Style.spaceReal(5.0)
         height: width
         radius: width / 2
         color: root.appleRed
-        border.width: 0.75
-        border.color: Qt.rgba(0, 0, 0, 0.35)
       }
     }
 

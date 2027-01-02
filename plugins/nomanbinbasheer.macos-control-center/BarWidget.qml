@@ -47,31 +47,20 @@ BarWidget {
   readonly property bool audioMuted: sink && sink.audio ? sink.audio.muted : false
   readonly property real audioVol: sink && sink.audio ? Math.max(0, Math.min(1, sink.audio.volume)) : 0
   readonly property int volumePct: Math.round(audioVol * 100)
+  readonly property bool inputMuted: source && source.audio ? source.audio.muted : false
+  readonly property real inputVol: source && source.audio ? Math.max(0, Math.min(1, source.audio.volume)) : 0
+  readonly property int inputPct: Math.round(inputVol * 100)
 
-  readonly property var audioOutputs: {
-    var nodes = Pipewire.nodes ? Pipewire.nodes.values : []
-    var out = []
-    for (var i = 0; i < nodes.length; i++) {
-      var n = nodes[i]
-      if (!n || !n.isSink || n.isStream || !n.audio) continue
-      var name = String(n.name || "")
-      if (name.indexOf("omarchy_speaker_tuning") === 0) continue
-      out.push(n)
-    }
-    return out
-  }
+  readonly property string audioSwitchBin: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/bin/macos-audio-switch"
+  property var audioOutputs: []
+  property var audioInputs: []
+  property string activeOutputLabel: ""
+  property string activeOutputKind: "speaker"
+  property string activeInputLabel: ""
 
-  readonly property var audioInputs: {
-    var nodes = Pipewire.nodes ? Pipewire.nodes.values : []
-    var out = []
-    for (var i = 0; i < nodes.length; i++) {
-      var n = nodes[i]
-      if (!n || n.isSink || n.isStream || !n.audio) continue
-      var name = String(n.name || "")
-      if (name === "quickshell" || name.indexOf(".monitor") !== -1) continue
-      out.push(n)
-    }
-    return out
+  readonly property string soundSubtitle: {
+    if (activeOutputLabel !== "") return activeOutputLabel
+    return prettyAudioName(sink)
   }
 
   readonly property var mprisList: Mpris.players ? Mpris.players.values : []
@@ -122,6 +111,7 @@ BarWidget {
     wifiError = ""
     if (viewName === "wifi") refreshWifiList(false)
     else if (viewName === "bluetooth") refreshBtDevices()
+    else if (viewName === "sound") refreshAudioDevices()
   }
 
   function refreshAll() {
@@ -130,6 +120,11 @@ BarWidget {
     if (!nlProc.running) nlProc.running = true
     if (!dndProc.running) dndProc.running = true
     if (!brightProc.running) brightProc.running = true
+    refreshAudioDevices()
+  }
+
+  function refreshAudioDevices() {
+    if (!audioListProc.running) audioListProc.running = true
   }
 
   function refreshWifiList(rescan) {
@@ -211,12 +206,33 @@ BarWidget {
 
   function prettyAudioName(node) {
     if (!node) return ""
+    var name = String(node.name || "")
+    if (name.indexOf("HiFi__Speaker__sink") !== -1) return strings.t("builtInSpeakers")
+    if (name.indexOf("HiFi__Headphones__sink") !== -1) return strings.t("wiredHeadphones")
+    if (name.indexOf("HiFi__Mic1__source") !== -1) return strings.t("builtInMic")
     var nick = String(node.nickname || "").trim()
     var desc = String(node.description || "").trim()
-    var raw = nick || desc || String(node.name || "")
+    var raw = nick || desc || name
     raw = raw.replace(/^.*High Definition Audio Controller\s*/i, "")
     raw = raw.replace(/^Built-in Audio\s*/i, "")
-    return raw.trim() || desc || String(node.name || "")
+    return raw.trim() || desc || name
+  }
+
+  function audioKindSfIcon(kind, active) {
+    var k = String(kind || "")
+    if (k === "speaker") return active ? "device-laptop-blue" : "device-laptop"
+    if (k === "airpods") return active ? "airpodspro-blue" : "airpodspro"
+    if (k === "hdmi") return active ? "tv-blue" : "tv"
+    return ""
+  }
+
+  function audioKindGlyph(kind) {
+    var k = String(kind || "")
+    if (k === "headphones" || k === "bluetooth") return "󰋋"
+    if (k === "usb") return "󰓃"
+    if (k === "headset-mic") return "󰋎"
+    if (k === "mic" || k === "usb-mic") return "󰍬"
+    return "󰕾"
   }
 
   function applyBrightness(pct) {
@@ -241,13 +257,110 @@ BarWidget {
     else if (root.bar) root.bar.run("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle")
   }
 
-  function setDefaultNode(node) {
-    if (!node || !root.bar) return
-    root.bar.run("wpctl set-default " + Number(node.id))
+  function setInputVolume(fraction) {
+    var clamped = Math.max(0, Math.min(1, fraction))
+    if (source && source.audio) {
+      if (source.audio.muted && clamped > 0) source.audio.muted = false
+      source.audio.volume = clamped
+    } else if (root.bar) {
+      root.bar.run("wpctl set-volume @DEFAULT_AUDIO_SOURCE@ " + Math.round(clamped * 100) + "%")
+    }
+  }
+
+  function toggleInputMute() {
+    if (source && source.audio) source.audio.muted = !source.audio.muted
+    else if (root.bar) root.bar.run("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle")
+  }
+
+  function selectAudioOutput(dev) {
+    if (!dev || !dev.nodeName) return
+    var cmd = [root.audioSwitchBin, "set-output", String(dev.nodeName)]
+    if (dev.cardName && dev.profileName) {
+      cmd.push(String(dev.cardName))
+      cmd.push(String(dev.profileName))
+    }
+    audioSwitchProc.command = cmd
+    if (audioSwitchProc.running) audioSwitchProc.running = false
+    audioSwitchProc.running = true
+  }
+
+  function selectAudioInput(dev) {
+    if (!dev || !dev.nodeName) return
+    audioSwitchProc.command = [root.audioSwitchBin, "set-input", String(dev.nodeName)]
+    if (audioSwitchProc.running) audioSwitchProc.running = false
+    audioSwitchProc.running = true
   }
 
   PwObjectTracker {
-    objects: root.sink ? [root.sink] : []
+    objects: {
+      var list = []
+      if (root.sink) list.push(root.sink)
+      if (root.source) list.push(root.source)
+      return list
+    }
+  }
+
+  Connections {
+    target: Pipewire
+    function onDefaultAudioSinkChanged() { audioRefreshDebounce.restart() }
+    function onDefaultAudioSourceChanged() { audioRefreshDebounce.restart() }
+  }
+
+  Timer {
+    id: audioRefreshDebounce
+    interval: 200
+    onTriggered: root.refreshAudioDevices()
+  }
+
+  Process {
+    id: audioListProc
+    command: [root.audioSwitchBin, "list"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try {
+          var data = JSON.parse(text.trim())
+          if (!data || typeof data !== "object" || Array.isArray(data)) return
+          var outs = Array.isArray(data.outputs) ? data.outputs.slice(0, 24) : []
+          var ins = Array.isArray(data.inputs) ? data.inputs.slice(0, 24) : []
+          var cleanOut = []
+          for (var i = 0; i < outs.length; i++) {
+            var o = outs[i]
+            if (!o || typeof o !== "object" || !o.nodeName) continue
+            cleanOut.push({
+              nodeName: String(o.nodeName).slice(0, 200),
+              label: String(o.label || o.nodeName).slice(0, 64),
+              sublabel: String(o.sublabel || "").slice(0, 32),
+              kind: String(o.kind || "speaker").slice(0, 24),
+              active: o.active === true,
+              cardName: String(o.cardName || "").slice(0, 200),
+              profileName: String(o.profileName || "").slice(0, 200)
+            })
+          }
+          var cleanIn = []
+          for (var j = 0; j < ins.length; j++) {
+            var inp = ins[j]
+            if (!inp || typeof inp !== "object" || !inp.nodeName) continue
+            cleanIn.push({
+              nodeName: String(inp.nodeName).slice(0, 200),
+              label: String(inp.label || inp.nodeName).slice(0, 64),
+              sublabel: String(inp.sublabel || "").slice(0, 32),
+              kind: String(inp.kind || "mic").slice(0, 24),
+              active: inp.active === true
+            })
+          }
+          root.audioOutputs = cleanOut
+          root.audioInputs = cleanIn
+          root.activeOutputLabel = String(data.activeOutputLabel || "").slice(0, 64)
+          root.activeOutputKind = String(data.activeOutputKind || "speaker").slice(0, 24)
+          root.activeInputLabel = String(data.activeInputLabel || "").slice(0, 64)
+        } catch (e) {}
+      }
+    }
+  }
+
+  Process {
+    id: audioSwitchProc
+    onExited: audioRefreshDebounce.restart()
   }
 
   Timer {
@@ -698,6 +811,26 @@ BarWidget {
   implicitWidth: Style.space(34)
   implicitHeight: barSize
 
+  // Leaves the icon's center where macos-osd looks for it, so the volume and
+  // brightness overlay can hang under it. Another plugin can't see this widget.
+  TransformWatcher {
+    a: root.QsWindow.window ? root.QsWindow.window.contentItem : null
+    b: root
+    onTransformChanged: osdIconSave.restart()
+  }
+  Timer {
+    id: osdIconSave
+    interval: 150
+    running: true
+    onTriggered: {
+      var win = root.QsWindow.window
+      if (!win || !win.screen || !win.screen.name || root.width <= 0) return
+      osdIcon.path = (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/omarchy-macos-icon-control-center-" + win.screen.name
+      osdIcon.setText(String(Math.round(root.mapToItem(win.contentItem, root.width / 2, 0).x)))
+    }
+  }
+  FileView { id: osdIcon; preload: false; printErrors: false }
+
   Rectangle {
     anchors.centerIn: parent
     width: Style.space(30)
@@ -714,7 +847,7 @@ BarWidget {
       width: Style.space(16)
       height: Style.space(16)
       icon: "switch-2"
-      opacity: root.popupOpen ? 1.0 : 0.90
+      opacity: 1.0
       scale: barMouse.pressed ? 0.90 : 1.0
       Behavior on scale { NumberAnimation { duration: Style.duration(100); easing.type: Easing.OutCubic } }
     }
@@ -1529,24 +1662,67 @@ BarWidget {
         // ROW 6: Full-Width Sound Floating Liquid Glass Bar (Exact macOS 26 Tahoe corner radius + SF Symbols!)
         LiquidGlassTile {
           width: parent.width
-          height: Style.space(72)
+          height: Style.space(76)
           radius: Style.space(22)
+          hovered: soundHeaderMa.containsMouse
 
           Column {
             anchors.fill: parent
             anchors.leftMargin: Style.space(16)
             anchors.rightMargin: Style.space(12)
-            anchors.topMargin: Style.space(11)
+            anchors.topMargin: Style.space(10)
             anchors.bottomMargin: Style.space(10)
-            spacing: Style.space(5)
+            spacing: Style.space(6)
 
-            Text {
-              textFormat: Text.PlainText
-              text: strings.t("sound")
-              color: root.primaryText
-              font.family: root.uiFont
-              font.pixelSize: Style.space(13.5)
-              font.weight: Font.DemiBold
+            // Clickable header showing "Sound" + current active output device & chevron
+            Item {
+              width: parent.width
+              height: Style.space(20)
+
+              RowLayout {
+                anchors.fill: parent
+                spacing: Style.space(8)
+
+                Text {
+                  textFormat: Text.PlainText
+                  text: strings.t("sound")
+                  color: root.primaryText
+                  font.family: root.uiFont
+                  font.pixelSize: Style.space(13.5)
+                  font.weight: Font.DemiBold
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Text {
+                  visible: root.soundSubtitle !== ""
+                  Layout.maximumWidth: Style.space(190)
+                  textFormat: Text.PlainText
+                  text: root.soundSubtitle
+                  elide: Text.ElideRight
+                  color: soundHeaderMa.containsMouse ? root.primaryText : root.secondaryText
+                  font.family: root.uiFont
+                  font.pixelSize: Style.space(12)
+                  font.weight: Font.Medium
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  text: "›"
+                  color: soundHeaderMa.containsMouse ? root.primaryText : root.tertiaryText
+                  font.family: root.uiFont
+                  font.pixelSize: Style.space(15)
+                  font.weight: Font.DemiBold
+                }
+              }
+
+              MouseArea {
+                id: soundHeaderMa
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.openView("sound")
+              }
             }
 
             RowLayout {
@@ -1580,7 +1756,7 @@ BarWidget {
                 icon: "speaker-3-fill"
               }
 
-              // Frosted Glass Circular Audio Output / AirPlay Button (exact concentric arcs + triangle!)
+              // Frosted Glass Circular Audio Output / AirPlay Button (opens Sound Output & Input picker!)
               Rectangle {
                 width: Style.space(34)
                 height: Style.space(34)
@@ -2013,57 +2189,137 @@ BarWidget {
             SfIcon { Layout.preferredWidth: Style.space(20); Layout.preferredHeight: Style.space(18); icon: "speaker-3-fill" }
           }
 
-          Text { textFormat: Text.PlainText; text: strings.t("output"); color: root.secondaryText; font.family: root.uiFont; font.pixelSize: Style.space(11.5); font.weight: Font.DemiBold }
+          Flickable {
+            width: parent.width
+            height: Math.min(Style.space(310), soundDevicesCol.implicitHeight)
+            contentWidth: width
+            contentHeight: soundDevicesCol.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
 
-          Column {
-            width: parent.width; spacing: Style.space(4)
-            Repeater {
-              model: root.audioOutputs
-              Rectangle {
-                required property var modelData
-                readonly property bool active: root.sink && root.sink.id === modelData.id
-                width: parent.width; height: Style.space(38); radius: Style.space(12)
-                color: active ? Qt.rgba(1, 1, 1, 0.18) : (outMa.containsMouse ? root.glassRowHover : root.glassRowFill)
-                border.width: active ? 1 : 0; border.color: Qt.rgba(1, 1, 1, 0.28)
-                RowLayout {
-                  anchors.fill: parent; anchors.leftMargin: Style.space(10); anchors.rightMargin: Style.space(10); spacing: Style.space(9)
+            Column {
+              id: soundDevicesCol
+              width: parent.width
+              spacing: Style.space(8)
+
+              Text { textFormat: Text.PlainText; text: strings.t("output"); color: root.secondaryText; font.family: root.uiFont; font.pixelSize: Style.space(11.5); font.weight: Font.DemiBold }
+
+              Column {
+                width: parent.width; spacing: Style.space(5)
+                Repeater {
+                  model: root.audioOutputs
                   Rectangle {
-                    width: Style.space(26); height: Style.space(26); radius: width / 2
-                    color: active ? "#FFFFFF" : root.inactiveCircle
-                    Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: "󰕾"; color: active ? root.appleBlue : "#FFFFFF"; font.family: Style.font.family; font.pixelSize: Style.space(13) }
+                    required property var modelData
+                    readonly property bool active: modelData.active === true
+                    readonly property string sfIconName: root.audioKindSfIcon(modelData.kind, active)
+                    width: parent.width; height: Style.space(44); radius: Style.space(14)
+                    color: active ? Qt.rgba(1, 1, 1, 0.18) : (outMa.containsMouse ? root.glassRowHover : root.glassRowFill)
+                    border.width: active ? 1 : 0; border.color: Qt.rgba(1, 1, 1, 0.30)
+                    RowLayout {
+                      anchors.fill: parent; anchors.leftMargin: Style.space(10); anchors.rightMargin: Style.space(11); spacing: Style.space(10)
+                      Rectangle {
+                        width: Style.space(28); height: Style.space(28); radius: width / 2
+                        color: active ? "#FFFFFF" : root.inactiveCircle
+                        SfIcon {
+                          visible: sfIconName !== ""
+                          anchors.centerIn: parent
+                          iconSize: Style.space(15)
+                          icon: sfIconName
+                        }
+                        Text {
+                          visible: sfIconName === ""
+                          anchors.centerIn: parent
+                          textFormat: Text.PlainText
+                          text: root.audioKindGlyph(modelData.kind)
+                          color: active ? root.appleBlue : "#FFFFFF"
+                          font.family: Style.font.family
+                          font.pixelSize: Style.space(14)
+                        }
+                      }
+                      Column {
+                        Layout.fillWidth: true; spacing: 1
+                        Text { width: parent.width; textFormat: Text.PlainText; text: modelData.label; elide: Text.ElideRight; color: "#FFFFFF"; font.family: root.uiFont; font.pixelSize: Style.space(13); font.weight: active ? Font.DemiBold : Font.Medium }
+                        Text { visible: modelData.sublabel !== ""; width: parent.width; textFormat: Text.PlainText; text: modelData.sublabel; elide: Text.ElideRight; color: root.secondaryText; font.family: root.uiFont; font.pixelSize: Style.space(10.5) }
+                      }
+                      Text { visible: active; textFormat: Text.PlainText; text: "✓"; color: "#FFFFFF"; font.family: root.uiFont; font.pixelSize: Style.space(13.5); font.bold: true }
+                    }
+                    MouseArea { id: outMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.selectAudioOutput(modelData) }
                   }
-                  Text { textFormat: Text.PlainText; text: root.prettyAudioName(modelData); elide: Text.ElideRight; color: "#FFFFFF"; font.family: root.uiFont; font.pixelSize: Style.space(12.5); font.weight: active ? Font.DemiBold : Font.Normal; Layout.fillWidth: true }
-                  Text { visible: active; textFormat: Text.PlainText; text: "✓"; color: "#FFFFFF"; font.family: root.uiFont; font.pixelSize: Style.space(13); font.bold: true }
                 }
-                MouseArea { id: outMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.setDefaultNode(modelData) }
+                Text { visible: root.audioOutputs.length === 0; width: parent.width; horizontalAlignment: Text.AlignHCenter; topPadding: Style.space(6); textFormat: Text.PlainText; text: strings.t("noOutputs"); color: root.secondaryText; font.family: root.uiFont; font.pixelSize: Style.space(12) }
               }
-            }
-          }
 
-          Text { visible: root.audioInputs.length > 0; textFormat: Text.PlainText; text: strings.t("input"); color: root.secondaryText; font.family: root.uiFont; font.pixelSize: Style.space(11.5); font.weight: Font.DemiBold }
+              Rectangle { visible: root.audioInputs.length > 0; width: parent.width; height: 1; color: Qt.rgba(1, 1, 1, 0.12) }
 
-          Column {
-            visible: root.audioInputs.length > 0
-            width: parent.width; spacing: Style.space(4)
-            Repeater {
-              model: root.audioInputs
-              Rectangle {
-                required property var modelData
-                readonly property bool active: root.source && root.source.id === modelData.id
-                width: parent.width; height: Style.space(36); radius: Style.space(12)
-                color: active ? Qt.rgba(1, 1, 1, 0.18) : (inMa.containsMouse ? root.glassRowHover : root.glassRowFill)
-                border.width: active ? 1 : 0; border.color: Qt.rgba(1, 1, 1, 0.28)
-                RowLayout {
-                  anchors.fill: parent; anchors.leftMargin: Style.space(10); anchors.rightMargin: Style.space(10); spacing: Style.space(9)
-                  Rectangle {
-                    width: Style.space(24); height: Style.space(24); radius: width / 2
-                    color: active ? "#FFFFFF" : root.inactiveCircle
-                    Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: "󰍬"; color: active ? root.appleBlue : "#FFFFFF"; font.family: Style.font.family; font.pixelSize: Style.space(12) }
+              RowLayout {
+                visible: root.audioInputs.length > 0
+                width: parent.width
+                spacing: Style.space(8)
+                Text { textFormat: Text.PlainText; text: strings.t("input"); color: root.secondaryText; font.family: root.uiFont; font.pixelSize: Style.space(11.5); font.weight: Font.DemiBold; Layout.fillWidth: true }
+                Text { textFormat: Text.PlainText; text: root.inputMuted ? strings.t("muted") : (Commons.I18n.formatNumber(root.inputPct) + "%"); color: root.inputMuted ? root.appleRed : root.secondaryText; font.family: root.uiFont; font.pixelSize: Style.space(11) }
+              }
+
+              RowLayout {
+                visible: root.audioInputs.length > 0
+                width: parent.width; spacing: Style.space(10)
+                Item {
+                  implicitWidth: Style.space(18); implicitHeight: Style.space(18)
+                  Text {
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: root.inputMuted ? "󰍭" : "󰍬"
+                    color: root.inputMuted ? root.appleRed : "#FFFFFF"
+                    font.family: Style.font.family
+                    font.pixelSize: Style.space(14)
                   }
-                  Text { textFormat: Text.PlainText; text: root.prettyAudioName(modelData); elide: Text.ElideRight; color: "#FFFFFF"; font.family: root.uiFont; font.pixelSize: Style.space(12.5); font.weight: active ? Font.DemiBold : Font.Normal; Layout.fillWidth: true }
-                  Text { visible: active; textFormat: Text.PlainText; text: "✓"; color: "#FFFFFF"; font.family: root.uiFont; font.pixelSize: Style.space(13); font.bold: true }
+                  MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.toggleInputMute() }
                 }
-                MouseArea { id: inMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.setDefaultNode(modelData) }
+                TahoeSlider { Layout.fillWidth: true; value: root.inputVol; dimmed: root.inputMuted; onMoved: function(v) { root.setInputVolume(v) } }
+              }
+
+              Column {
+                visible: root.audioInputs.length > 0
+                width: parent.width; spacing: Style.space(5)
+                Repeater {
+                  model: root.audioInputs
+                  Rectangle {
+                    required property var modelData
+                    readonly property bool active: modelData.active === true
+                    readonly property string sfIconName: root.audioKindSfIcon(modelData.kind, active)
+                    width: parent.width; height: Style.space(42); radius: Style.space(14)
+                    color: active ? Qt.rgba(1, 1, 1, 0.18) : (inMa.containsMouse ? root.glassRowHover : root.glassRowFill)
+                    border.width: active ? 1 : 0; border.color: Qt.rgba(1, 1, 1, 0.30)
+                    RowLayout {
+                      anchors.fill: parent; anchors.leftMargin: Style.space(10); anchors.rightMargin: Style.space(11); spacing: Style.space(10)
+                      Rectangle {
+                        width: Style.space(26); height: Style.space(26); radius: width / 2
+                        color: active ? "#FFFFFF" : root.inactiveCircle
+                        SfIcon {
+                          visible: sfIconName !== ""
+                          anchors.centerIn: parent
+                          iconSize: Style.space(14)
+                          icon: sfIconName
+                        }
+                        Text {
+                          visible: sfIconName === ""
+                          anchors.centerIn: parent
+                          textFormat: Text.PlainText
+                          text: root.audioKindGlyph(modelData.kind)
+                          color: active ? root.appleBlue : "#FFFFFF"
+                          font.family: Style.font.family
+                          font.pixelSize: Style.space(13)
+                        }
+                      }
+                      Column {
+                        Layout.fillWidth: true; spacing: 1
+                        Text { width: parent.width; textFormat: Text.PlainText; text: modelData.label; elide: Text.ElideRight; color: "#FFFFFF"; font.family: root.uiFont; font.pixelSize: Style.space(12.5); font.weight: active ? Font.DemiBold : Font.Medium }
+                        Text { visible: modelData.sublabel !== ""; width: parent.width; textFormat: Text.PlainText; text: modelData.sublabel; elide: Text.ElideRight; color: root.secondaryText; font.family: root.uiFont; font.pixelSize: Style.space(10.5) }
+                      }
+                      Text { visible: active; textFormat: Text.PlainText; text: "✓"; color: "#FFFFFF"; font.family: root.uiFont; font.pixelSize: Style.space(13.5); font.bold: true }
+                    }
+                    MouseArea { id: inMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.selectAudioInput(modelData) }
+                  }
+                }
               }
             }
           }

@@ -47,9 +47,12 @@ PYEOF
     omarchy plugin enable omarchy.menu >/dev/null 2>&1 || true
     omarchy plugin disable nomanbinbasheer.notifications >/dev/null 2>&1 || true
     omarchy plugin enable omarchy.notifications >/dev/null 2>&1 || true
+    omarchy plugin disable nomanbinbasheer.macos-osd >/dev/null 2>&1 || true
+    omarchy plugin enable omarchy.osd >/dev/null 2>&1 || true
     omarchy plugin disable nomanbinbasheer.lock >/dev/null 2>&1 || true
     omarchy plugin enable omarchy.lock >/dev/null 2>&1 || true
     omarchy plugin disable nomanbinbasheer.macos-mission-control >/dev/null 2>&1 || true
+    omarchy plugin disable nomanbinbasheer.macos-inline-lights >/dev/null 2>&1 || true
   fi
 fi
 
@@ -66,6 +69,8 @@ for p in \
   nomanbinbasheer.macos-control-center \
   nomanbinbasheer.macos-inline-lights \
   nomanbinbasheer.macos-mission-control \
+  nomanbinbasheer.macos-osd \
+  nomanbinbasheer.macos-sound \
   nomanbinbasheer.macos-spotlight \
   nomanbinbasheer.macos-superwhisper \
   nomanbinbasheer.macos-weather \
@@ -79,7 +84,7 @@ do
   rm -rf "$PLUGINS_DST/$p"
 done
 rm -rf "$OMARCHY_CFG/assets/macos-sf"
-rm -f "$OMARCHY_CFG/bin/macos-window-snap" "$OMARCHY_CFG/bin/macos-inline-lights-state"
+rm -f "$OMARCHY_CFG/bin/macos-window-snap" "$OMARCHY_CFG/bin/macos-inline-lights-state" "$OMARCHY_CFG/bin/macos-audio-switch"
 if command -v systemctl >/dev/null 2>&1 && [[ -f "$XDG_CONFIG_HOME/systemd/user/wifi-watchdog.service" ]]; then
   systemctl --user disable --now wifi-watchdog.service >/dev/null 2>&1 || true
   rm -f "$XDG_CONFIG_HOME/systemd/user/wifi-watchdog.service"

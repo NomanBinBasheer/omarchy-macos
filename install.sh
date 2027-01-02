@@ -18,8 +18,11 @@ NO_RESTART=0
 USE_FINDER=1
 USE_CHROME=1
 USE_AIRPODS=1
+USE_SOUND=1
+USE_INLINE_LIGHTS=1
 USE_MISSION=1
 USE_LOCK=0
+USE_PRAYER=0
 UPDATE_BUNDLED=0
 LIGHT=0
 WIFI_PANEL=0
@@ -39,7 +42,10 @@ Options:
   --no-finder      Do not build the macOS Finder or make it the file manager
   --no-chrome      Leave Google Chrome's window buttons on the right
   --no-airpods     Skip the AirPods menu and its background service
+  --no-sound       Skip the macOS Sound menu bar widget (Control Center keeps sound controls)
+  --no-inline-lights Skip inline traffic lights inside T3 Code's window header
   --with-lock      Use the lock screen that can unlock without pressing Enter (off by default)
+  --with-prayer-times Install the bundled Prayer Times widget (off by default unless already installed)
   --no-restart     Do not reload Hyprland or restart omarchy-shell after installing
   --light          Lighter Liquid Glass for integrated GPUs: blur size 7 (not 11),
                    no window shadows
@@ -60,8 +66,11 @@ for arg in "$@"; do
     --no-finder)    USE_FINDER=0 ;;
     --no-chrome)    USE_CHROME=0 ;;
     --no-airpods)   USE_AIRPODS=0 ;;
+    --no-sound)     USE_SOUND=0 ;;
+    --no-inline-lights) USE_INLINE_LIGHTS=0 ;;
     --no-mission-control) USE_MISSION=0 ;;
     --with-lock)    USE_LOCK=1 ;;
+    --with-prayer-times) USE_PRAYER=1 ;;
     --update-bundled) UPDATE_BUNDLED=1 ;;
     --light)        LIGHT=1 ;;
     --wifi-panel)   WIFI_PANEL=1 ;;
@@ -140,7 +149,10 @@ for plugin_dir in "$REPO_DIR/plugins"/*; do
   # Replacing the lock screen is a choice, so its plugin only comes when asked
   # for. Where it is already in use it is kept up to date.
   if [[ "$USE_LOCK" -eq 0 && "$name" == "nomanbinbasheer.lock" && ! -d "$PLUGINS_DST/$name" ]]; then continue; fi
+  if [[ "$USE_PRAYER" -eq 0 && "$name" == "abdullah.prayer-times" && ! -d "$PLUGINS_DST/$name" ]]; then continue; fi
   if [[ "$USE_AIRPODS" -eq 0 && "$name" == "nomanbinbasheer.macos-airpods" ]]; then continue; fi
+  if [[ "$USE_SOUND" -eq 0 && "$name" == "nomanbinbasheer.macos-sound" ]]; then continue; fi
+  if [[ "$USE_INLINE_LIGHTS" -eq 0 && "$name" == "nomanbinbasheer.macos-inline-lights" ]]; then continue; fi
   if [[ "$USE_MISSION" -eq 0 && "$name" == "nomanbinbasheer.macos-mission-control" ]]; then continue; fi
   # Bundled plugins from other authors (abdullah.*) may already be installed in
   # a newer or customised form; rsync --delete would replace them and delete
@@ -197,13 +209,13 @@ fi
 
 # 6. Merge shell.json (preserves existing tray items, custom widgets, and idle settings)
 log "Updating $OMARCHY_CFG/shell.json"
-python3 - "$OMARCHY_CFG/shell.json" "$USE_AGENTS" "$USE_AIRPODS" "$USE_MISSION" "$USE_LOCK" "$WIFI_PANEL" <<'PYEOF'
+python3 - "$OMARCHY_CFG/shell.json" "$USE_AGENTS" "$USE_AIRPODS" "$USE_SOUND" "$USE_INLINE_LIGHTS" "$USE_MISSION" "$USE_LOCK" "$WIFI_PANEL" <<'PYEOF'
 import json
 import os
 import sys
 
 shell_json_path = sys.argv[1]
-use_agents, use_airpods, use_mission, use_lock, want_wifi_panel = (a == "1" for a in sys.argv[2:7])
+use_agents, use_airpods, use_sound, use_inline_lights, use_mission, use_lock, want_wifi_panel = (a == "1" for a in sys.argv[2:9])
 
 default_candidates = [
     shell_json_path,
@@ -254,6 +266,7 @@ replaced_right_ids = {
     "abdullah.network",
     "nomanbinbasheer.macos-battery",
     "nomanbinbasheer.macos-airpods",
+    "nomanbinbasheer.macos-sound",
     "nomanbinbasheer.macos-spotlight",
     "nomanbinbasheer.macos-control-center",
     "nomanbinbasheer.macos-clock",
@@ -276,6 +289,7 @@ layout["right"] = [
     {"id": agents_id},
     {"id": "nomanbinbasheer.macos-battery"},
     *([{"id": "nomanbinbasheer.macos-airpods"}] if use_airpods else []),
+    *([{"id": "nomanbinbasheer.macos-sound"}] if use_sound else []),
     {"id": wifi_id},
     {"id": "nomanbinbasheer.macos-spotlight"},
     {"id": "nomanbinbasheer.macos-control-center"},
@@ -317,7 +331,9 @@ plugins = data.setdefault("plugins", [])
 # listed too: omarchy.menu is disabled below, so without this Super+Space (and
 # every menu binding, the Apple menu's Settings/Appearance/App Store items and
 # Control Center shortcuts) opens nothing.
-services = ["nomanbinbasheer.dock", "nomanbinbasheer.macos-inline-lights", "nomanbinbasheer.notifications", "nomanbinbasheer.menu"]
+services = ["nomanbinbasheer.dock", "nomanbinbasheer.notifications", "nomanbinbasheer.menu", "nomanbinbasheer.macos-osd"]
+if use_inline_lights:
+    services.append("nomanbinbasheer.macos-inline-lights")
 if use_mission:
     services.append("nomanbinbasheer.macos-mission-control")
 if use_lock:
@@ -327,15 +343,15 @@ for svc_id in services:
         plugins.append({"id": svc_id})
 
 disabled = data.setdefault("disabledPlugins", [])
-for stock_id in ("omarchy.dock", "omarchy.menu", "omarchy.notifications", *(("omarchy.lock",) if use_lock else ())):
+for stock_id in ("omarchy.dock", "omarchy.menu", "omarchy.notifications", "omarchy.osd", *(("omarchy.lock",) if use_lock else ())):
     if stock_id not in disabled:
         disabled.append(stock_id)
-for custom_id in ("nomanbinbasheer.dock", "nomanbinbasheer.menu", "nomanbinbasheer.notifications"):
+for custom_id in ("nomanbinbasheer.dock", "nomanbinbasheer.menu", "nomanbinbasheer.notifications", "nomanbinbasheer.macos-osd"):
     if custom_id in disabled:
         disabled.remove(custom_id)
 
 restores = data.setdefault("cloneSourceRestores", [])
-for custom_id in ("nomanbinbasheer.dock", "nomanbinbasheer.menu"):
+for custom_id in ("nomanbinbasheer.dock", "nomanbinbasheer.menu", "nomanbinbasheer.notifications", "nomanbinbasheer.macos-osd", *(("nomanbinbasheer.lock",) if use_lock else ())):
     if custom_id not in restores:
         restores.append(custom_id)
 

@@ -27,6 +27,8 @@ PLUGINS=(
   nomanbinbasheer.macos-control-center
   nomanbinbasheer.macos-inline-lights
   nomanbinbasheer.macos-mission-control
+  nomanbinbasheer.macos-osd
+  nomanbinbasheer.macos-sound
   nomanbinbasheer.macos-spotlight
   nomanbinbasheer.macos-superwhisper
   nomanbinbasheer.macos-weather
@@ -54,7 +56,7 @@ ok "Plugins synced"
 
 log "Syncing helper scripts from $OMARCHY_CFG/bin/"
 mkdir -p "$REPO_DIR/bin"
-for script in macos-window-snap macos-inline-lights-state macos-airpods macos-airpodsd; do
+for script in macos-window-snap macos-inline-lights-state macos-audio-switch macos-airpods macos-airpodsd; do
   if [[ -f "$OMARCHY_CFG/bin/$script" ]]; then
     cp -a "$OMARCHY_CFG/bin/$script" "$REPO_DIR/bin/$script"
     chmod +x "$REPO_DIR/bin/$script"

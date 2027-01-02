@@ -1,0 +1,12 @@
+{
+  "tooltip": "Sound",
+  "sound": "Sound",
+  "output": "Output",
+  "input": "Input",
+  "muted": "Muted",
+  "soundSettings": "Sound Settings…",
+  "builtInSpeakers": "Built-in Speakers",
+  "wiredHeadphones": "Wired Headphones",
+  "builtInMic": "Built-in Microphone",
+  "noOutputs": "No audio outputs available"
+}

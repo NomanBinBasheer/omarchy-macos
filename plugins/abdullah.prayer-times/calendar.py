@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import json
+import math
 import urllib.parse
 import urllib.request
 from datetime import datetime
@@ -53,6 +54,9 @@ def main():
     parser.add_argument('--detect', action='store_true')
     parser.add_argument('--city')
     parser.add_argument('--country')
+    parser.add_argument('--latitude', type=float)
+    parser.add_argument('--longitude', type=float)
+    parser.add_argument('--zone')
     args = parser.parse_args()
     location = read_json(CONFIG, {})
     if not isinstance(location, dict):
@@ -67,9 +71,24 @@ def main():
         if args.city is not None:
             city = args.city.strip()
             country = (args.country or '').strip()
-            if not city or not country or len(city) > 120 or len(country) > 120:
-                raise ValueError('Enter a city and country')
-            location = {'city': city, 'country': country}
+            if not city or len(city) > 120 or len(country) > 120:
+                raise ValueError('Enter a valid city name')
+            has_coords = args.latitude is not None or args.longitude is not None
+            if has_coords:
+                if (args.latitude is None or args.longitude is None
+                        or not math.isfinite(args.latitude) or not math.isfinite(args.longitude)
+                        or not -90.0 <= args.latitude <= 90.0
+                        or not -180.0 <= args.longitude <= 180.0):
+                    raise ValueError('Invalid coordinates')
+                location = {'city': city, 'country': country, 'latitude': args.latitude, 'longitude': args.longitude}
+                if args.zone:
+                    zone_name = args.zone.strip()
+                    ZoneInfo(zone_name)
+                    location['zone'] = zone_name
+            else:
+                if not country:
+                    raise ValueError('Enter a city and country (e.g. Lahore, Pakistan)')
+                location = {'city': city, 'country': country}
         elif args.detect or not location:
             result = request('https://ipwho.is/?fields=success,city,country,latitude,longitude,timezone')
             if result.get('success') is not True or not result.get('city'):

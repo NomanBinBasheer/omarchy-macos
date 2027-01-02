@@ -19,11 +19,29 @@ Item {
   readonly property string userName: Quickshell.env("USER") || Quickshell.env("LOGNAME")
   readonly property string currentBackgroundLink: stateHome + "/omarchy/current/background"
   readonly property string autoSubmitConfigPath: (Quickshell.env("XDG_CONFIG_HOME") || (home + "/.config")) + "/omarchy/lock-auto-submit.json"
+  readonly property string lockProfileConfigPath: (Quickshell.env("XDG_CONFIG_HOME") || (home + "/.config")) + "/omarchy/lock-profile.json"
 
   property int autoSubmitLength: 0
   property int autoSubmitFailStreak: 0
   property bool lastSubmissionWasAuto: false
   readonly property bool autoSubmitActive: autoSubmitLength > 0 && autoSubmitFailStreak < 2
+
+  // macOS lock screen profile & top-right status metadata (refreshed on boot + lock/preview only)
+  property string displayName: ""
+  property string avatarPath: ""
+  property string customWallpaperPath: ""
+  property string keyboardLayout: "ABC"
+  property bool wifiEnabled: true
+  property bool wifiConnected: false
+  property int wifiSignal: 0
+  property string powerProfile: "balanced"
+  property string previewModeName: ""
+
+  // Live fingerprint UX feedback (mismatch shake + concise status, zero false shake on quiet timeout)
+  property string fingerprintFeedback: ""
+  property int fingerprintShakeCount: 0
+  property bool fingerprintAttemptHadFeedback: false
+  readonly property bool fingerprintReady: fingerprintConfigured && !fingerprintUnavailable && !fingerprintPaused && fingerprintAttemptReachedDevice
 
   property bool lockRequested: false
   property bool pendingSessionLock: false
@@ -218,6 +236,10 @@ Item {
     var next = String(password || "")
     var prevLen = enteredPassword.length
     enteredPassword = next
+    if (next.length > 0 && fingerprintFeedback.length > 0) {
+      fingerprintFeedback = ""
+      fingerprintFeedbackClearTimer.stop()
+    }
 
     if (!lockRequested || authenticatingPassword || !autoSubmitActive) {
       autoSubmitTimer.stop()
@@ -231,14 +253,32 @@ Item {
     }
   }
 
+  function noteFingerprintFeedback(text) {
+    if (!lockRequested) return
+    fingerprintAttemptHadFeedback = true
+    fingerprintFeedback = String(text || "Try Again")
+    fingerprintShakeCount += 1
+    fingerprintFeedbackClearTimer.restart()
+    runWake()
+  }
+
+  function refreshLockMetadata() {
+    if (!profileResolveProc.running) profileResolveProc.running = true
+    if (!statusSnapshotProc.running) statusSnapshotProc.running = true
+  }
+
   function resetAuthenticationState() {
     autoSubmitTimer.stop()
+    fingerprintFeedbackClearTimer.stop()
     autoSubmitFailStreak = 0
     lastSubmissionWasAuto = false
     enteredPassword = ""
     pendingPassword = ""
     failureMessage = ""
     failedAttempts = 0
+    fingerprintFeedback = ""
+    fingerprintShakeCount = 0
+    fingerprintAttemptHadFeedback = false
     authenticatingPassword = false
     fingerprintAuthenticating = false
     fingerprintUnreachedStreak = 0
@@ -273,6 +313,7 @@ Item {
     Qt.callLater(function() {
       root.refreshBackground()
       root.refreshFingerprintStatus()
+      root.refreshLockMetadata()
     })
 
     return true
@@ -462,6 +503,7 @@ Item {
     fingerprintAuthenticating = true
     fingerprintAttemptReachedDevice = false
     fingerprintAttemptFastError = false
+    fingerprintAttemptHadFeedback = false
     fingerprintAttemptPromptedAtMs = 0
     if (!fingerprintPam.start()) {
       // Pace a failed start while checking whether its PAM configuration was
@@ -528,6 +570,14 @@ Item {
       if (fingerprintUnreachedStreak > 0) logEvent("fingerprint-recovered: streak=" + fingerprintUnreachedStreak)
       finishUnlock()
     } else {
+      // Give crisp Touch ID-style shake/feedback on a failed finger press,
+      // but stay silent on a quiet 30s idle verification timeout.
+      var elapsed = fingerprintAttemptPromptedAtMs > 0 ? (Date.now() - fingerprintAttemptPromptedAtMs) : 0
+      if (lockRequested && fingerprintAttemptReachedDevice && !fingerprintAttemptHadFeedback
+          && (result === PamResult.Failed || result === PamResult.MaxTries)
+          && elapsed >= FingerprintModel.FAST_ERROR_MS && elapsed < 22000) {
+        noteFingerprintFeedback("Try Again")
+      }
       settleFingerprintAttempt(result === PamResult.Error)
     }
   }
@@ -578,13 +628,23 @@ Item {
         id: lockView
         anchors.fill: parent
         readonly property var wallpaperRequest: root.lockWallpaperRequest(lockSurface.screen, width, height)
-        backgroundPath: root.backgroundPath
-        videoPosterPath: root.videoPosterPath
+        backgroundPath: root.customWallpaperPath !== "" ? root.customWallpaperPath : root.backgroundPath
+        videoPosterPath: root.customWallpaperPath !== "" ? "" : root.videoPosterPath
         backgroundVersion: wallpaperRequest.version
         backgroundVersionPrefix: wallpaperRequest.versionPrefix
         wallpaperDecodeSize: Qt.size(wallpaperRequest.width, wallpaperRequest.height)
+        displayName: root.displayName
+        avatarPath: root.avatarPath
+        keyboardLayout: root.keyboardLayout
+        wifiEnabled: root.wifiEnabled
+        wifiConnected: root.wifiConnected
+        wifiSignal: root.wifiSignal
+        powerProfile: root.powerProfile
         fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
         fingerprintUnavailable: root.fingerprintUnavailable
+        fingerprintReady: root.fingerprintReady
+        fingerprintFeedback: root.fingerprintFeedback
+        fingerprintShakeCount: root.fingerprintShakeCount
         authenticatingPassword: root.authenticatingPassword
         failureMessage: root.failureMessage
         failedAttempts: root.failedAttempts
@@ -617,19 +677,36 @@ Item {
     LockView {
       anchors.fill: parent
       readonly property var wallpaperRequest: root.lockWallpaperRequest(previewWindow.screen, width, height)
-      backgroundPath: root.backgroundPath
-      videoPosterPath: root.videoPosterPath
+      backgroundPath: root.customWallpaperPath !== "" ? root.customWallpaperPath : root.backgroundPath
+      videoPosterPath: root.customWallpaperPath !== "" ? "" : root.videoPosterPath
       backgroundVersion: wallpaperRequest.version
       backgroundVersionPrefix: wallpaperRequest.versionPrefix
       wallpaperDecodeSize: Qt.size(wallpaperRequest.width, wallpaperRequest.height)
+      displayName: root.displayName
+      avatarPath: root.avatarPath
+      keyboardLayout: root.keyboardLayout
+      wifiEnabled: root.wifiEnabled
+      wifiConnected: root.wifiConnected
+      wifiSignal: root.wifiSignal
+      powerProfile: root.powerProfile
       fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
       fingerprintUnavailable: root.fingerprintUnavailable
+      fingerprintReady: root.fingerprintConfigured && !root.fingerprintUnavailable
+      fingerprintFeedback: root.previewModeName === "mismatch" ? "Try Again" : ""
+      fingerprintShakeCount: 0
       authenticatingPassword: false
       failureMessage: ""
       failedAttempts: 0
       inputEnabled: false
       loadBackground: root.previewVisible
-      passwordText: ""
+      passwordText: root.previewModeName === "typing" ? "12345" : ""
+      forceShowPill: root.previewModeName === "typing" || root.previewModeName === "pill"
+    }
+
+    Item {
+      anchors.fill: parent
+      focus: root.previewVisible
+      Keys.onEscapePressed: root.previewVisible = false
     }
 
     MouseArea {
@@ -674,7 +751,14 @@ Item {
     user: root.userName
 
     onPamMessage: {
-      if (!messageIsError) root.noteFingerprintReachedDevice()
+      var msg = String(fingerprintPam.message || "")
+      var kind = FingerprintModel.classifyMessage(msg, fingerprintPam.messageIsError)
+      if (!fingerprintPam.messageIsError && kind === "prompt") {
+        root.noteFingerprintReachedDevice()
+      } else if (kind === "retry") {
+        root.noteFingerprintReachedDevice()
+        root.noteFingerprintFeedback(FingerprintModel.friendlyFeedback(msg))
+      }
     }
 
     onCompleted: function(result) {
@@ -684,6 +768,13 @@ Item {
     onError: function(error) {
       root.settleFingerprintAttempt(true)
     }
+  }
+
+  Timer {
+    id: fingerprintFeedbackClearTimer
+    interval: 2200
+    repeat: false
+    onTriggered: root.fingerprintFeedback = ""
   }
 
   // The desktop background service already decodes and caches still wallpapers
@@ -896,11 +987,11 @@ Item {
 
   Timer {
     id: idleBlankTimer
-    readonly property int idleMs: 5000
+    readonly property int idleMs: 30000
     // A resume reaches this as soon as the kernel thaws, seconds before the
     // panel lights (on NVIDIA it waits out a VT switch and a modeset), so the
     // idle run-up blanked the lock just as it appeared.
-    readonly property int resumeMs: 15000
+    readonly property int resumeMs: 30000
     interval: idleMs
     repeat: false
     property double armedAt: 0
@@ -1032,10 +1123,51 @@ Item {
     checkStrandedLock()
   }
 
+  // Resolve display name, avatar image, and optional custom lock wallpaper
+  // without blocking UI startup: lock-profile.json -> GECOS -> git name -> $USER.
+  Process {
+    id: profileResolveProc
+    command: ["bash", "-c", "python3 - \"$1\" \"$2\" \"$3\" <<'PY'\nimport json, os, pwd, subprocess, sys\ncfg_path, home, user = sys.argv[1], sys.argv[2], sys.argv[3]\ncfg = {}\ntry:\n    with open(cfg_path, 'r', encoding='utf-8') as f:\n        d = json.load(f)\n        if isinstance(d, dict): cfg = d\nexcept Exception:\n    pass\nname = str(cfg.get('name', '')).strip()[:64]\nif not name:\n    try:\n        gecos = pwd.getpwnam(user).pw_gecos.split(',')[0].strip()\n        if gecos: name = gecos[:64]\n    except Exception:\n        pass\nif not name:\n    try:\n        r = subprocess.run(['git', 'config', '--global', 'user.name'], capture_output=True, text=True, timeout=1)\n        if r.returncode == 0 and r.stdout.strip(): name = r.stdout.strip()[:64]\n    except Exception:\n        pass\nif not name:\n    name = user[:64]\navatar = ''\ncandidates = []\nif cfg.get('avatar'):\n    candidates.append(os.path.expanduser(str(cfg['avatar'])))\ncandidates += [\n    os.path.join(home, '.face'),\n    os.path.join(home, '.face.icon'),\n    os.path.join(home, '.config', 'omarchy', 'avatar.png'),\n    os.path.join(home, '.config', 'omarchy', 'avatar.jpg'),\n    os.path.join(home, '.config', 'omarchy', 'avatar.jpeg'),\n    os.path.join(home, '.config', 'omarchy', 'avatar.webp'),\n    f'/var/lib/AccountsService/icons/{user}',\n]\nfor p in candidates:\n    if p and os.path.isfile(p) and os.path.getsize(p) > 0:\n        avatar = p\n        break\nwall = ''\nif cfg.get('wallpaper'):\n    wp = os.path.expanduser(str(cfg['wallpaper']))\n    if os.path.isfile(wp): wall = wp\nprint(json.dumps({'name': name, 'avatar': avatar, 'wallpaper': wall}))\nPY", "_", root.lockProfileConfigPath, root.home, root.userName]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var data = JSON.parse(String(text || "").trim())
+          if (!data || typeof data !== "object") return
+          root.displayName = String(data.name || root.userName || "").slice(0, 64)
+          root.avatarPath = String(data.avatar || "").slice(0, 512)
+          root.customWallpaperPath = String(data.wallpaper || "").slice(0, 512)
+        } catch (e) {}
+      }
+    }
+  }
+
+  // One-shot top-right status snapshot (keyboard layout, Wi-Fi, power profile)
+  // captured when locking or previewing — zero idle polling while unlocked.
+  Process {
+    id: statusSnapshotProc
+    command: ["bash", "-c", "python3 - <<'PY'\nimport json, subprocess\ndef run(cmd):\n    try:\n        r = subprocess.run(cmd, capture_output=True, text=True, timeout=2)\n        return r.stdout if r.returncode == 0 else ''\n    except Exception:\n        return ''\nkbd = 'ABC'\ntry:\n    devs = json.loads(run(['hyprctl', 'devices', '-j']) or '{}')\n    kbds = devs.get('keyboards') or []\n    main = next((k for k in kbds if k.get('main')), kbds[0] if kbds else None)\n    if main:\n        km = str(main.get('active_keymap') or '').strip()\n        lo = str(main.get('layout') or '').split(',')[0].strip()\n        if km.lower().startswith('english (us') or (not km and lo.lower() == 'us'):\n            kbd = 'ABC'\n        elif km:\n            import re\n            m = re.search(r'\\(([^)]+)\\)', km)\n            tag = m.group(1).strip() if m else km.split()[0]\n            kbd = tag[:4].upper()\n        elif lo:\n            kbd = lo[:4].upper()\nexcept Exception:\n    pass\nwifi_on = run(['nmcli', 'radio', 'wifi']).strip() == 'enabled'\nwifi_conn = False\nwifi_sig = 0\nfor line in run(['nmcli', '-t', '-f', 'active,signal', 'dev', 'wifi']).splitlines():\n    parts = line.split(':')\n    if len(parts) >= 2 and parts[0] == 'yes':\n        wifi_conn = True\n        try: wifi_sig = max(0, min(100, int(parts[1])))\n        except Exception: wifi_sig = 80\n        break\nprof = run(['powerprofilesctl', 'get']).strip()\nif prof not in ('power-saver', 'balanced', 'performance'): prof = 'balanced'\nprint(json.dumps({'kbd': kbd, 'wifiOn': wifi_on, 'wifiConn': wifi_conn, 'wifiSig': wifi_sig, 'profile': prof}))\nPY"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var d = JSON.parse(String(text || "").trim())
+          if (!d || typeof d !== "object") return
+          root.keyboardLayout = String(d.kbd || "ABC").slice(0, 6)
+          root.wifiEnabled = d.wifiOn !== false
+          root.wifiConnected = d.wifiConn === true
+          root.wifiSignal = Math.max(0, Math.min(100, Number(d.wifiSig) || 0))
+          root.powerProfile = String(d.profile || "balanced")
+        } catch (e) {}
+      }
+    }
+  }
+
   Component.onCompleted: {
     knownScreenCount = realScreenCount()
     refreshBackground()
     refreshFingerprintStatus()
+    refreshLockMetadata()
     checkStrandedLock()
   }
 
@@ -1071,21 +1203,36 @@ Item {
         passwordPam: root.passwordPamConfigured,
         fingerprint: root.fingerprintConfigured,
         fingerprintUnavailable: root.fingerprintUnavailable,
+        fingerprintReady: root.fingerprintReady,
         authenticating: root.authenticating,
         autoSubmitLength: root.autoSubmitLength,
+        displayName: root.displayName,
+        avatarPath: root.avatarPath,
         lastEvent: root.lastEvent,
         lastEventAt: root.lastEventAt
       })
     }
 
     function preview(): string {
+      root.previewModeName = ""
       root.refreshBackground()
       root.refreshFingerprintStatus()
+      root.refreshLockMetadata()
+      root.previewVisible = true
+      return "ok"
+    }
+
+    function previewMode(mode: string): string {
+      root.previewModeName = String(mode || "")
+      root.refreshBackground()
+      root.refreshFingerprintStatus()
+      root.refreshLockMetadata()
       root.previewVisible = true
       return "ok"
     }
 
     function hidePreview(): string {
+      root.previewModeName = ""
       root.previewVisible = false
       return "ok"
     }

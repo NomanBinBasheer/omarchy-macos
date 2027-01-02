@@ -15,23 +15,51 @@ BarWidget {
   property bool popupOpen: false
   property bool showPercentage: setting("showPercentage", true) !== false
   property string activeProfile: "balanced"
+  // Optional overrides for `omarchy agent look plugin --set ...` verification (-1 / "" uses live UPower).
+  property int previewPercent: -1
+  property string previewState: ""
 
   readonly property var device: UPower.displayDevice
-  readonly property bool batteryPresent: !!(device && device.isPresent)
+  readonly property bool batteryPresent: previewState !== "" || !!(device && device.isPresent)
   readonly property int percent: {
+    if (previewPercent >= 0) return Math.max(0, Math.min(100, Math.round(previewPercent)))
     if (!device || !device.isPresent) return 100
     var p = device.percentage
     if (p <= 1.0) p = p * 100
     return Math.max(0, Math.min(100, Math.round(p)))
   }
-  readonly property bool isCharging: !!(device && device.isPresent && device.state === UPowerDeviceState.Charging)
-  readonly property bool isFull: !!(device && device.isPresent && device.state === UPowerDeviceState.FullyCharged)
-  readonly property bool onBattery: !!(device && device.isPresent && UPower.onBattery)
+  readonly property bool isCharging: previewState !== ""
+    ? previewState === "charging"
+    : !!(device && device.isPresent && device.state === UPowerDeviceState.Charging)
+  readonly property bool isFull: previewState !== ""
+    ? previewState === "plugged"
+    : !!(device && device.isPresent && device.state === UPowerDeviceState.FullyCharged)
+  readonly property bool onBattery: previewState !== ""
+    ? (previewState === "discharging" || previewState === "low-power")
+    : !!(device && device.isPresent && UPower.onBattery)
   readonly property bool isPlugged: batteryPresent && !onBattery
+  readonly property bool isLowPowerMode: previewState === "low-power" || (previewState === "" && activeProfile === "power-saver")
   readonly property bool isLow: onBattery && percent <= 20
 
-  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
+  // Load Apple's SF Pro Text when installed beside the AirPods plugin (same pattern, zero log noise if absent).
+  readonly property string dataHome: Quickshell.env("XDG_DATA_HOME") || (Quickshell.env("HOME") + "/.local/share")
+  readonly property string fontDir: "file://" + dataHome + "/macos-airpods/fonts/"
+  readonly property string fontPath: dataHome + "/macos-airpods/fonts/"
+  property bool fontsPresent: false
+  Process {
+    command: ["test", "-r", root.fontPath + "SF-Pro-Text-Regular.otf", "-a", "-r", root.fontPath + "SF-Pro-Text-Semibold.otf"]
+    running: true
+    onExited: function(code) { root.fontsPresent = code === 0 }
+  }
+  FontLoader { id: sfText; source: root.fontsPresent ? root.fontDir + "SF-Pro-Text-Regular.otf" : "" }
+  FontLoader { id: sfTextSemibold; source: root.fontsPresent ? root.fontDir + "SF-Pro-Text-Semibold.otf" : "" }
+  readonly property bool sfReady: sfText.status === FontLoader.Ready && sfTextSemibold.status === FontLoader.Ready
+  readonly property string uiFont: sfReady ? sfText.name : (Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans")
+
   readonly property color fg: bar ? bar.barForeground : Commons.Color.foreground
+  readonly property bool fgIsLight: (fg.r * 0.299 + fg.g * 0.587 + fg.b * 0.114) >= 0.5
+  readonly property color barInk: fgIsLight ? "#FFFFFF" : "#000000"
+  readonly property color barOutline: fgIsLight ? Qt.rgba(1, 1, 1, 0.60) : Qt.rgba(0, 0, 0, 0.48)
   readonly property color popupBg: Commons.Color.popups.background
   readonly property bool isDark: (popupBg.r * 0.299 + popupBg.g * 0.587 + popupBg.b * 0.114) < 0.5
   readonly property color primaryText: isDark ? "#F5F7FC" : "#181A20"
@@ -43,9 +71,14 @@ BarWidget {
   readonly property color glassBorder: isDark ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(0, 0, 0, 0.10)
   readonly property color pillHover: isDark ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(0, 0, 0, 0.10)
   readonly property color appleGreen: "#30D158"
-  readonly property color appleRed: "#FF453A"
+  readonly property color appleYellow: fgIsLight ? "#FFD60A" : "#E6AD00"
+  readonly property color appleRed: fgIsLight ? "#FF453A" : "#FF3B30"
   readonly property color appleBlue: "#0A84FF"
-  readonly property color fillColor: isCharging ? appleGreen : (isLow ? appleRed : fg)
+  // Real macOS menu bar battery colors: monochrome white (dark bar) / black (light bar)
+  // for normal & charging states, yellow for Low Power Mode, red for low battery.
+  readonly property color fillColor: (onBattery && isLowPowerMode)
+    ? appleYellow
+    : ((onBattery && isLow) ? appleRed : barInk)
 
   function formatDuration(sec) {
     var s = Math.round(Number(sec) || 0)
@@ -85,6 +118,8 @@ BarWidget {
     }
   }
 
+  Component.onCompleted: refreshProfile()
+
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   visible: batteryPresent
@@ -95,7 +130,7 @@ BarWidget {
     anchors.centerIn: parent
     width: parent.width - Style.space(2)
     height: Math.max(Style.space(20), parent.height - Style.space(6))
-    radius: Style.space(6)
+    radius: height / 2
     color: (root.popupOpen) ? root.pillHover : "transparent"
     Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
@@ -109,45 +144,217 @@ BarWidget {
         anchors.verticalCenter: parent.verticalCenter
         textFormat: Text.PlainText
         text: Commons.I18n.formatNumber(root.percent) + "%"
-        color: root.fg
+        color: root.barInk
         font.family: root.uiFont
-        font.pixelSize: Style.space(12)
-        font.weight: Font.Medium
+        font.pixelSize: Style.spaceReal(11.5)
+        font.weight: root.sfReady ? Font.DemiBold : Font.Medium
+        font.features: ({ "tnum": 1 })
         renderType: Text.NativeRendering
       }
 
-      Item {
+      Canvas {
+        id: batteryCanvas
         anchors.verticalCenter: parent.verticalCenter
-        width: Style.space(25); height: Style.space(12)
+        width: Style.spaceReal(26.0)
+        height: Style.spaceReal(16.0)
+        antialiasing: true
+        renderStrategy: Canvas.Cooperative
 
-        Rectangle {
-          id: shellRect
-          x: 0; y: 0; width: Style.space(22); height: parent.height
-          radius: Style.space(3.5); color: "transparent"
-          border.width: Math.max(1, Style.spaceReal(1.2))
-          border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.72)
+        property real displayPercent: root.percent
+        Behavior on displayPercent {
+          enabled: root.previewPercent < 0
+          NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic }
+        }
 
-          Rectangle {
-            anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; anchors.leftMargin: Style.space(2)
-            width: Math.max(Style.space(2), Math.round((parent.width - Style.space(4)) * (root.percent / 100.0)))
-            height: Math.max(Style.space(4), parent.height - Style.space(4))
-            radius: Style.space(1.8); color: root.fillColor
-            Behavior on width { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
-          }
+        property color cInk: root.barInk
+        property color cOutline: root.barOutline
+        property color cFill: root.fillColor
+        property bool cCharging: root.isCharging
+        property bool cPlugged: root.isPlugged
 
-          Text {
-            visible: root.isPlugged
-            anchors.centerIn: parent
-            textFormat: Text.PlainText; text: "\uf0e7"
-            color: root.isCharging ? "#FFFFFF" : root.fg
-            font.family: Style.font.family; font.pixelSize: Style.space(8.5)
+        onDisplayPercentChanged: requestPaint()
+        onCInkChanged: requestPaint()
+        onCOutlineChanged: requestPaint()
+        onCFillChanged: requestPaint()
+        onCChargingChanged: requestPaint()
+        onCPluggedChanged: requestPaint()
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+
+        function traceRoundedRect(ctx, x, y, w, h, r) {
+          var rad = Math.max(0, Math.min(r, w / 2, h / 2))
+          ctx.beginPath()
+          ctx.moveTo(x + rad, y)
+          ctx.lineTo(x + w - rad, y)
+          ctx.arcTo(x + w, y, x + w, y + rad, rad)
+          ctx.lineTo(x + w, y + h - rad)
+          ctx.arcTo(x + w, y + h, x + w - rad, y + h, rad)
+          ctx.lineTo(x + rad, y + h)
+          ctx.arcTo(x, y + h, x, y + h - rad, rad)
+          ctx.lineTo(x, y + rad)
+          ctx.arcTo(x, y, x + rad, y, rad)
+          ctx.closePath()
+        }
+
+        function traceBolt(ctx, cx, cy, bh) {
+          ctx.beginPath()
+          ctx.moveTo(cx + 0.145 * bh, cy - 0.50 * bh)
+          ctx.lineTo(cx - 0.305 * bh, cy + 0.055 * bh)
+          ctx.lineTo(cx - 0.025 * bh, cy + 0.055 * bh)
+          ctx.lineTo(cx - 0.145 * bh, cy + 0.50 * bh)
+          ctx.lineTo(cx + 0.305 * bh, cy - 0.055 * bh)
+          ctx.lineTo(cx + 0.025 * bh, cy - 0.055 * bh)
+          ctx.closePath()
+        }
+
+        function drawPlug(ctx, cx, cy, u, knockout) {
+          var py = 1.45 * u
+          var bodyLeft = cx - 2.1 * u
+          var bodyRight = cx + 2.0 * u
+          var bodyHalfH = 2.65 * u
+          var prongLeft = cx - 4.7 * u
+          var prongThick = 1.05 * u
+          var cordRight = cx + 4.6 * u
+          var cordThick = 1.2 * u
+
+          if (knockout) {
+            ctx.save()
+            ctx.globalCompositeOperation = "destination-out"
+            ctx.strokeStyle = "#000000"
+            ctx.fillStyle = "#000000"
+            ctx.lineCap = "round"
+            ctx.lineJoin = "round"
+            var pad = 2.2 * u
+            // Prongs knockout
+            ctx.lineWidth = prongThick + pad
+            ctx.beginPath()
+            ctx.moveTo(prongLeft, cy - py); ctx.lineTo(bodyLeft + 0.4 * u, cy - py)
+            ctx.moveTo(prongLeft, cy + py); ctx.lineTo(bodyLeft + 0.4 * u, cy + py)
+            ctx.stroke()
+            // Cord knockout
+            ctx.lineWidth = cordThick + pad
+            ctx.beginPath()
+            ctx.moveTo(bodyRight - 0.5 * u, cy); ctx.lineTo(cordRight, cy)
+            ctx.stroke()
+            // Plug body knockout
+            ctx.beginPath()
+            ctx.moveTo(bodyLeft, cy - bodyHalfH)
+            ctx.lineTo(cx - 0.2 * u, cy - bodyHalfH)
+            ctx.arc(cx - 0.2 * u, cy, bodyHalfH, -Math.PI / 2, Math.PI / 2, false)
+            ctx.lineTo(bodyLeft, cy + bodyHalfH)
+            ctx.closePath()
+            ctx.lineWidth = pad
+            ctx.stroke()
+            ctx.fill()
+            ctx.restore()
+          } else {
+            ctx.save()
+            ctx.strokeStyle = cInk
+            ctx.fillStyle = cInk
+            ctx.lineCap = "round"
+            ctx.lineJoin = "round"
+            // Prongs
+            ctx.lineWidth = prongThick
+            ctx.beginPath()
+            ctx.moveTo(prongLeft, cy - py); ctx.lineTo(bodyLeft + 0.3 * u, cy - py)
+            ctx.moveTo(prongLeft, cy + py); ctx.lineTo(bodyLeft + 0.3 * u, cy + py)
+            ctx.stroke()
+            // Cord stem
+            ctx.lineWidth = cordThick
+            ctx.beginPath()
+            ctx.moveTo(bodyRight - 0.4 * u, cy); ctx.lineTo(cordRight, cy)
+            ctx.stroke()
+            // D-shaped plug head
+            ctx.beginPath()
+            ctx.moveTo(bodyLeft, cy - bodyHalfH)
+            ctx.lineTo(cx - 0.2 * u, cy - bodyHalfH)
+            ctx.arc(cx - 0.2 * u, cy, bodyHalfH, -Math.PI / 2, Math.PI / 2, false)
+            ctx.lineTo(bodyLeft, cy + bodyHalfH)
+            ctx.closePath()
+            ctx.fill()
+            ctx.restore()
           }
         }
 
-        Rectangle {
-          anchors.left: shellRect.right; anchors.leftMargin: Style.space(1); anchors.verticalCenter: shellRect.verticalCenter
-          width: Style.space(2); height: Style.space(4.5); radius: Style.space(1)
-          color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.55)
+        onPaint: {
+          var ctx = getContext("2d")
+          ctx.clearRect(0, 0, width, height)
+          if (width <= 2 || height <= 2) return
+
+          var u = width / 26.0
+          var bodyW = 23.0 * u
+          var bodyH = 11.5 * u
+          var bodyX = 0.0
+          var bodyY = (height - bodyH) / 2.0
+          var outerR = 3.2 * u
+          var sw = 1.05 * u
+
+          // 1. Outer battery shell outline (crisp 1pt stroke)
+          traceRoundedRect(ctx, bodyX + sw / 2.0, bodyY + sw / 2.0, bodyW - sw, bodyH - sw, outerR - sw / 2.0)
+          ctx.strokeStyle = cOutline
+          ctx.lineWidth = sw
+          ctx.stroke()
+
+          // 2. Positive terminal nub (authentic Apple D-shaped half-pill)
+          var nx = bodyW + 0.95 * u
+          var nw = 1.55 * u
+          var nh = 4.2 * u
+          var ny = bodyY + (bodyH - nh) / 2.0
+          ctx.beginPath()
+          ctx.moveTo(nx, ny)
+          ctx.lineTo(nx + nw * 0.22, ny)
+          ctx.bezierCurveTo(nx + nw * 1.06, ny, nx + nw * 1.06, ny + nh, nx + nw * 0.22, ny + nh)
+          ctx.lineTo(nx, ny + nh)
+          ctx.closePath()
+          ctx.fillStyle = cOutline
+          ctx.fill()
+
+          // 3. Inner charge level fill (concentric 1pt air gap inside stroke)
+          var inset = 2.0 * u
+          var fx = bodyX + inset
+          var fy = bodyY + inset
+          var maxFW = bodyW - 2.0 * inset
+          var fh = bodyH - 2.0 * inset
+          var innerR = 1.45 * u
+          var frac = Math.max(0, Math.min(1, displayPercent / 100.0))
+
+          if (frac > 0) {
+            ctx.save()
+            traceRoundedRect(ctx, fx, fy, maxFW, fh, innerR)
+            ctx.clip()
+            var fw = Math.max(Math.min(maxFW, 2.0 * u), maxFW * frac)
+            traceRoundedRect(ctx, fx, fy, fw, fh, Math.min(innerR, fw / 2.0))
+            ctx.fillStyle = cFill
+            ctx.fill()
+            ctx.restore()
+          }
+
+          // 4. Charging bolt or AC plug with authentic macOS destination-out cutout
+          var cx = bodyX + bodyW / 2.0
+          var cy = height / 2.0
+          if (cCharging) {
+            var bh = 13.6 * u
+            ctx.save()
+            ctx.globalCompositeOperation = "destination-out"
+            traceBolt(ctx, cx, cy, bh)
+            ctx.lineWidth = 2.5 * u
+            ctx.lineJoin = "round"
+            ctx.lineCap = "round"
+            ctx.strokeStyle = "#000000"
+            ctx.fillStyle = "#000000"
+            ctx.stroke()
+            ctx.fill()
+            ctx.restore()
+
+            ctx.save()
+            traceBolt(ctx, cx, cy, bh)
+            ctx.fillStyle = cInk
+            ctx.fill()
+            ctx.restore()
+          } else if (cPlugged) {
+            drawPlug(ctx, cx, cy, u, true)
+            drawPlug(ctx, cx, cy, u, false)
+          }
         }
       }
     }

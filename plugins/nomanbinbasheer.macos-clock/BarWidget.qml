@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
@@ -16,8 +17,24 @@ BarWidget {
   property int viewYear: now.getFullYear()
   property int viewMonth: now.getMonth()
 
-  readonly property string uiFont: Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans"
+  // Load Apple's SF Pro Text when installed beside the AirPods plugin (zero log noise if absent).
+  readonly property string dataHome: Quickshell.env("XDG_DATA_HOME") || (Quickshell.env("HOME") + "/.local/share")
+  readonly property string fontDir: "file://" + dataHome + "/macos-airpods/fonts/"
+  readonly property string fontPath: dataHome + "/macos-airpods/fonts/"
+  property bool fontsPresent: false
+  Process {
+    command: ["test", "-r", root.fontPath + "SF-Pro-Text-Regular.otf", "-a", "-r", root.fontPath + "SF-Pro-Text-Semibold.otf"]
+    running: true
+    onExited: function(code) { root.fontsPresent = code === 0 }
+  }
+  FontLoader { id: sfText; source: root.fontsPresent ? root.fontDir + "SF-Pro-Text-Regular.otf" : "" }
+  FontLoader { id: sfTextSemibold; source: root.fontsPresent ? root.fontDir + "SF-Pro-Text-Semibold.otf" : "" }
+  readonly property bool sfReady: sfText.status === FontLoader.Ready && sfTextSemibold.status === FontLoader.Ready
+  readonly property string uiFont: sfReady ? sfText.name : (Qt.fontFamilies().indexOf("SF Pro Text") >= 0 ? "SF Pro Text" : "Adwaita Sans")
+
   readonly property color fg: bar ? bar.barForeground : Commons.Color.foreground
+  readonly property bool fgIsLight: (fg.r * 0.299 + fg.g * 0.587 + fg.b * 0.114) >= 0.5
+  readonly property color barInk: fgIsLight ? "#FFFFFF" : "#000000"
   readonly property color popupBg: Commons.Color.popups.background
   readonly property bool isDark: (popupBg.r * 0.299 + popupBg.g * 0.587 + popupBg.b * 0.114) < 0.5
   readonly property color primaryText: isDark ? "#F5F7FC" : "#181A20"
@@ -125,10 +142,11 @@ BarWidget {
       anchors.centerIn: parent
       textFormat: Text.PlainText
       text: root.vertical ? root.now.toLocaleString(root.formatLocale, "HH\nmm") : root.clockText
-      color: root.fg
+      color: root.barInk
       font.family: root.uiFont
-      font.pixelSize: Style.space(13)
-      font.weight: Font.Medium
+      font.pixelSize: Style.space(12.5)
+      font.weight: root.sfReady ? Font.DemiBold : Font.Medium
+      font.features: ({ "tnum": 1 })
       renderType: Text.NativeRendering
     }
   }

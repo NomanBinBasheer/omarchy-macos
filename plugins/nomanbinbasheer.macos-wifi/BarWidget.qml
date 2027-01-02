@@ -262,7 +262,7 @@ BarWidget {
       anchors.centerIn: parent
       width: Style.space(18)
       height: Style.space(16)
-      opacity: root.popupOpen ? 1.0 : 0.90
+      opacity: 1.0
       blue: false
       enabled: root.wifiOn
       connected: root.wifiSsid !== ""

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "nomanbinbasheer.macos-sound",
+  "name": "macOS Sound",
+  "version": "1.0.0",
+  "author": "nomanbinbasheer",
+  "description": "macOS Liquid Glass Sound menu bar indicator with volume slider, output switcher, and microphone selector",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "macOS Sound",
+    "description": "macOS Sound indicator with frosted Liquid Glass output and input picker",
+    "category": "Audio",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

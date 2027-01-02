@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "nomanbinbasheer.macos-osd",
+  "name": "macOS Volume & Brightness Overlay",
+  "version": "1.0.0",
+  "author": "nomanbinbasheer",
+  "description": "macOS 27 Liquid Glass volume, brightness and status overlay that hangs under its menu bar icon",
+  "kinds": ["panel"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "panel": "Osd.qml"
+  },
+  "omarchy": {
+    "clonedFrom": "omarchy.osd"
+  }
+}
